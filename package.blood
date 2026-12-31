@@ -1,0 +1,17 @@
+/// Pure Blood statistical computing library ported from `statrs 0.19.1` (MIT):
+/// special mathematical functions (`erf`, `erfc`, `erf_inv`, `erfc_inv`,
+/// `gamma`, `ln_gamma`, `digamma`, `inv_digamma`, `gamma_li`, `gamma_ui`,
+/// `gamma_lr`, `gamma_ur`, `inv_gamma_lr`, `beta`, `ln_beta`, `beta_inc`,
+/// `beta_reg`, `inv_beta_reg`, `factorial`, `ln_factorial`, `binomial`,
+/// `choose`, `ln_binomial`, `multinomial`, `harmonic`, `gen_harmonic`,
+/// `logistic`, `logit`), continuous and discrete probability distributions,
+/// online/descriptive statistics, and in-place order statistics.
+///
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "statrs"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

@@ -1,0 +1,1358 @@
+/// Continuous probability distributions matching `statrs 0.19.1` numerical
+/// parity with zero heap allocations:
+/// `Normal`, `StudentsT`, `ChiSquared`, `Gamma`, `Beta`, `Exp`, `Weibull`,
+/// `LogNormal`, `Uniform`, `Cauchy`, `Laplace`, and `FisherSnedecor`.
+namespace statrs
+
+// ---------------------------------------------------------------------------
+// 1. Normal
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Normal` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum NormalError {
+    /// Mean is `NaN`.
+    MeanInvalid,
+    /// Standard deviation is `NaN`, zero, or negative.
+    StandardDeviationInvalid,
+}
+
+/// Normal (Gaussian) distribution `N(mean, std_dev^2)`.
+@derive(Copy, std.Show)
+pub struct Normal {
+    priv mean_val: f64,
+    priv std_dev_val: f64,
+}
+
+/// Unchecked Normal PDF at `x`.
+@inline
+pub fn normal_pdf_unchecked(x: f64, mean: f64, std_dev: f64) -> f64 {
+    let d: f64 = (x - mean) / std_dev
+    (-0.5 * d * d).exp() / (SQRT_2PI * std_dev)
+}
+
+/// Unchecked Normal log-PDF at `x`.
+@inline
+pub fn normal_ln_pdf_unchecked(x: f64, mean: f64, std_dev: f64) -> f64 {
+    let d: f64 = (x - mean) / std_dev
+    (-0.5 * d * d) - LN_SQRT_2PI - std_dev.ln()
+}
+
+/// Unchecked Normal CDF at `x`.
+@inline
+pub fn normal_cdf_unchecked(x: f64, mean: f64, std_dev: f64) -> f64 {
+    0.5 * erfc((mean - x) / (std_dev * SQRT_2))
+}
+
+/// Unchecked Normal survival function `1 - CDF(x)`.
+@inline
+pub fn normal_sf_unchecked(x: f64, mean: f64, std_dev: f64) -> f64 {
+    0.5 * erfc((x - mean) / (std_dev * SQRT_2))
+}
+
+pub fn Normal.new(mean: f64, std_dev: f64) -> Normal fails { NormalError } {
+    if mean.is_nan() {
+        fail .MeanInvalid
+    }
+    if std_dev.is_nan() || std_dev <= 0.0 {
+        fail .StandardDeviationInvalid
+    }
+    Normal { mean_val: mean, std_dev_val: std_dev }
+}
+
+pub fn Normal.standard() -> Normal {
+    Normal { mean_val: 0.0, std_dev_val: 1.0 }
+}
+
+@inline
+pub fn Normal.pdf(d: Normal, x: f64) -> f64 {
+    normal_pdf_unchecked(x, d.mean_val, d.std_dev_val)
+}
+
+@inline
+pub fn Normal.ln_pdf(d: Normal, x: f64) -> f64 {
+    normal_ln_pdf_unchecked(x, d.mean_val, d.std_dev_val)
+}
+
+@inline
+pub fn Normal.cdf(d: Normal, x: f64) -> f64 {
+    normal_cdf_unchecked(x, d.mean_val, d.std_dev_val)
+}
+
+@inline
+pub fn Normal.sf(d: Normal, x: f64) -> f64 {
+    normal_sf_unchecked(x, d.mean_val, d.std_dev_val)
+}
+
+@inline
+pub fn Normal.try_inverse_cdf(d: Normal, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    d.mean_val - (d.std_dev_val * SQRT_2 * erfc_inv(2.0 * p))
+}
+
+@inline
+pub fn Normal.inverse_cdf(d: Normal, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn Normal.mean(d: Normal) -> Option<f64> { .Some(d.mean_val) }
+@inline pub fn Normal.variance(d: Normal) -> Option<f64> { .Some(d.std_dev_val * d.std_dev_val) }
+@inline pub fn Normal.std_dev(d: Normal) -> Option<f64> { .Some(d.std_dev_val) }
+@inline pub fn Normal.entropy(d: Normal) -> Option<f64> { .Some(d.std_dev_val.ln() + LN_SQRT_2PIE) }
+@inline pub fn Normal.skewness(_: Normal) -> Option<f64> { .Some(0.0) }
+@inline pub fn Normal.median(d: Normal) -> f64 { d.mean_val }
+@inline pub fn Normal.mode(d: Normal) -> Option<f64> { .Some(d.mean_val) }
+@inline pub fn Normal.min(_: Normal) -> f64 { std.f64.NEG_INFINITY }
+@inline pub fn Normal.max(_: Normal) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 2. StudentsT
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `StudentsT` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum StudentsTError {
+    /// Location is `NaN`.
+    LocationInvalid,
+    /// Scale is `NaN`, zero, or negative.
+    ScaleInvalid,
+    /// Degrees of freedom is `NaN`, zero, or negative.
+    FreedomInvalid,
+}
+
+/// Student's t-distribution with location, scale, and degrees of freedom.
+@derive(Copy, std.Show)
+pub struct StudentsT {
+    priv loc: f64,
+    priv scl: f64,
+    priv df: f64,
+}
+
+pub fn StudentsT.new(location: f64, scale: f64, freedom: f64) -> StudentsT fails { StudentsTError } {
+    if location.is_nan() {
+        fail .LocationInvalid
+    }
+    if scale.is_nan() || scale <= 0.0 {
+        fail .ScaleInvalid
+    }
+    if freedom.is_nan() || freedom <= 0.0 {
+        fail .FreedomInvalid
+    }
+    StudentsT { loc: location, scl: scale, df: freedom }
+}
+
+@inline pub fn StudentsT.location(d: StudentsT) -> f64 { d.loc }
+@inline pub fn StudentsT.scale(d: StudentsT) -> f64 { d.scl }
+@inline pub fn StudentsT.freedom(d: StudentsT) -> f64 { d.df }
+
+pub fn StudentsT.pdf(d: StudentsT, x: f64) -> f64 {
+    if x.is_infinite() {
+        0.0
+    } else if d.df >= 1e8 {
+        normal_pdf_unchecked(x, d.loc, d.scl)
+    } else {
+        let k: f64 = (x - d.loc) / d.scl
+        (ln_gamma((d.df + 1.0) / 2.0) - ln_gamma(d.df / 2.0)).exp()
+            * (1.0 + k * k / d.df).pow(-0.5 * (d.df + 1.0))
+            / (d.df * std.f64.PI).sqrt()
+            / d.scl
+    }
+}
+
+pub fn StudentsT.ln_pdf(d: StudentsT, x: f64) -> f64 {
+    if x.is_infinite() {
+        std.f64.NEG_INFINITY
+    } else if d.df >= 1e8 {
+        normal_ln_pdf_unchecked(x, d.loc, d.scl)
+    } else {
+        let k: f64 = (x - d.loc) / d.scl
+        ln_gamma((d.df + 1.0) / 2.0)
+            - 0.5 * ((d.df + 1.0) * (1.0 + k * k / d.df).ln())
+            - ln_gamma(d.df / 2.0)
+            - 0.5 * (d.df * std.f64.PI).ln()
+            - d.scl.ln()
+    }
+}
+
+pub fn StudentsT.cdf(d: StudentsT, x: f64) -> f64 {
+    if x.is_nan() {
+        return std.f64.NAN
+    }
+    if d.df.is_infinite() {
+        normal_cdf_unchecked(x, d.loc, d.scl)
+    } else if x == std.f64.NEG_INFINITY {
+        0.0
+    } else if x == std.f64.INFINITY {
+        1.0
+    } else {
+        let k: f64 = (x - d.loc) / d.scl
+        let h: f64 = d.df / (d.df + k * k)
+        let ib: f64 = 0.5 * beta_reg_unchecked(d.df / 2.0, 0.5, h)
+        if x <= d.loc { ib } else { 1.0 - ib }
+    }
+}
+
+pub fn StudentsT.sf(d: StudentsT, x: f64) -> f64 {
+    if x.is_nan() {
+        return std.f64.NAN
+    }
+    if d.df.is_infinite() {
+        normal_sf_unchecked(x, d.loc, d.scl)
+    } else if x == std.f64.NEG_INFINITY {
+        1.0
+    } else if x == std.f64.INFINITY {
+        0.0
+    } else {
+        let k: f64 = (x - d.loc) / d.scl
+        let h: f64 = d.df / (d.df + k * k)
+        let ib: f64 = 0.5 * beta_reg_unchecked(d.df / 2.0, 0.5, h)
+        if x <= d.loc { 1.0 - ib } else { ib }
+    }
+}
+
+pub fn StudentsT.try_inverse_cdf(d: StudentsT, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p == 0.0 {
+        return std.f64.NEG_INFINITY
+    }
+    if p == 1.0 {
+        return std.f64.INFINITY
+    }
+    if p == 0.5 {
+        return d.loc
+    }
+    if d.df.is_infinite() {
+        return d.loc - (d.scl * SQRT_2 * erfc_inv(2.0 * p))
+    }
+    let x1: f64 = if p >= 0.5 { 1.0 - p } else { p }
+    let a: f64 = 0.5 * d.df
+    let y: f64 = inv_beta_reg_unchecked(a, 0.5, 2.0 * x1)
+    let t: f64 = (d.df * (1.0 - y) / y).sqrt()
+    let signed_t: f64 = if p >= 0.5 { t } else { -t }
+    d.loc + d.scl * signed_t
+}
+
+@inline
+pub fn StudentsT.inverse_cdf(d: StudentsT, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+pub fn StudentsT.mean(d: StudentsT) -> Option<f64> {
+    if d.df <= 1.0 { .None } else { .Some(d.loc) }
+}
+
+pub fn StudentsT.variance(d: StudentsT) -> Option<f64> {
+    if d.df.is_infinite() {
+        .Some(d.scl * d.scl)
+    } else if d.df > 2.0 {
+        .Some(d.df * d.scl * d.scl / (d.df - 2.0))
+    } else {
+        .None
+    }
+}
+
+pub fn StudentsT.std_dev(d: StudentsT) -> Option<f64> {
+    match d.variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+pub fn StudentsT.entropy(d: StudentsT) -> Option<f64> {
+    let shift: f64 = d.scl.ln()
+    let result: f64 = (d.df + 1.0) / 2.0
+        * (digamma((d.df + 1.0) / 2.0) - digamma(d.df / 2.0))
+        + 0.5 * d.df.ln()
+        + ln_beta(d.df / 2.0, 0.5)
+    .Some(result + shift)
+}
+
+pub fn StudentsT.skewness(d: StudentsT) -> Option<f64> {
+    if d.df <= 3.0 { .None } else { .Some(0.0) }
+}
+
+@inline pub fn StudentsT.median(d: StudentsT) -> f64 { d.loc }
+@inline pub fn StudentsT.mode(d: StudentsT) -> Option<f64> { .Some(d.loc) }
+@inline pub fn StudentsT.min(_: StudentsT) -> f64 { std.f64.NEG_INFINITY }
+@inline pub fn StudentsT.max(_: StudentsT) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 3. Gamma
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Gamma` or `ChiSquared` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum GammaError {
+    /// Shape is `NaN`, zero, or negative.
+    ShapeInvalid,
+    /// Rate is `NaN`, zero, or negative.
+    RateInvalid,
+    /// Both shape and rate are infinite.
+    ShapeAndRateInfinite,
+}
+
+/// Gamma distribution `Gamma(shape, rate)` with density proportional to
+/// `x^(shape - 1) * exp(-rate * x)`.
+@derive(Copy, std.Show)
+pub struct Gamma {
+    priv shape_val: f64,
+    priv rate_val: f64,
+}
+
+pub fn Gamma.new(shape: f64, rate: f64) -> Gamma fails { GammaError } {
+    if shape.is_nan() || shape <= 0.0 {
+        fail .ShapeInvalid
+    }
+    if rate.is_nan() || rate <= 0.0 {
+        fail .RateInvalid
+    }
+    if shape.is_infinite() && rate.is_infinite() {
+        fail .ShapeAndRateInfinite
+    }
+    Gamma { shape_val: shape, rate_val: rate }
+}
+
+@inline pub fn Gamma.shape(d: Gamma) -> f64 { d.shape_val }
+@inline pub fn Gamma.rate(d: Gamma) -> f64 { d.rate_val }
+
+pub fn Gamma.pdf(d: Gamma, x: f64) -> f64 {
+    if x < 0.0 {
+        0.0
+    } else if d.shape_val == 1.0 {
+        d.rate_val * (-d.rate_val * x).exp()
+    } else if d.shape_val > 160.0 {
+        d.ln_pdf(x).exp()
+    } else if x.is_infinite() {
+        0.0
+    } else {
+        d.rate_val.pow(d.shape_val) * x.pow(d.shape_val - 1.0) * (-d.rate_val * x).exp()
+            / gamma(d.shape_val)
+    }
+}
+
+pub fn Gamma.ln_pdf(d: Gamma, x: f64) -> f64 {
+    if x < 0.0 {
+        std.f64.NEG_INFINITY
+    } else if d.shape_val == 1.0 {
+        d.rate_val.ln() - d.rate_val * x
+    } else if x.is_infinite() {
+        std.f64.NEG_INFINITY
+    } else {
+        d.shape_val * d.rate_val.ln() + (d.shape_val - 1.0) * x.ln()
+            - d.rate_val * x
+            - ln_gamma(d.shape_val)
+    }
+}
+
+pub fn Gamma.cdf(d: Gamma, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x <= 0.0 {
+        0.0
+    } else if x == d.shape_val && d.rate_val.is_infinite() {
+        1.0
+    } else if d.rate_val.is_infinite() {
+        0.0
+    } else if x.is_infinite() {
+        1.0
+    } else {
+        gamma_lr_unchecked(d.shape_val, x * d.rate_val)
+    }
+}
+
+pub fn Gamma.sf(d: Gamma, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x <= 0.0 {
+        1.0
+    } else if x == d.shape_val && d.rate_val.is_infinite() {
+        0.0
+    } else if d.rate_val.is_infinite() {
+        1.0
+    } else if x.is_infinite() {
+        0.0
+    } else {
+        gamma_ur_unchecked(d.shape_val, x * d.rate_val)
+    }
+}
+
+pub fn Gamma.try_inverse_cdf(d: Gamma, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p == 0.0 {
+        return 0.0
+    }
+    if p == 1.0 {
+        return std.f64.INFINITY
+    }
+    inv_gamma_lr_unchecked(d.shape_val, p) / d.rate_val
+}
+
+@inline
+pub fn Gamma.inverse_cdf(d: Gamma, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn Gamma.mean(d: Gamma) -> Option<f64> { .Some(d.shape_val / d.rate_val) }
+@inline pub fn Gamma.variance(d: Gamma) -> Option<f64> { .Some(d.shape_val / (d.rate_val * d.rate_val)) }
+@inline pub fn Gamma.std_dev(d: Gamma) -> Option<f64> { .Some(d.shape_val.sqrt() / d.rate_val) }
+
+pub fn Gamma.entropy(d: Gamma) -> Option<f64> {
+    .Some(
+        d.shape_val - d.rate_val.ln()
+            + ln_gamma(d.shape_val)
+            + (1.0 - d.shape_val) * digamma(d.shape_val),
+    )
+}
+
+@inline pub fn Gamma.skewness(d: Gamma) -> Option<f64> { .Some(2.0 / d.shape_val.sqrt()) }
+
+pub fn Gamma.mode(d: Gamma) -> Option<f64> {
+    if d.shape_val < 1.0 {
+        .None
+    } else {
+        .Some((d.shape_val - 1.0) / d.rate_val)
+    }
+}
+
+@inline pub fn Gamma.min(_: Gamma) -> f64 { 0.0 }
+@inline pub fn Gamma.max(_: Gamma) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 4. ChiSquared
+// ---------------------------------------------------------------------------
+
+/// Chi-squared distribution with `freedom` degrees of freedom, equivalent to
+/// `Gamma(freedom / 2, 0.5)`.
+@derive(Copy, std.Show)
+pub struct ChiSquared {
+    priv freedom_val: f64,
+    priv g: Gamma,
+}
+
+pub fn ChiSquared.new(freedom: f64) -> ChiSquared fails { GammaError } {
+    let g: Gamma = Gamma.new(freedom / 2.0, 0.5)?
+    ChiSquared { freedom_val: freedom, g }
+}
+
+@inline pub fn ChiSquared.freedom(d: ChiSquared) -> f64 { d.freedom_val }
+@inline pub fn ChiSquared.shape(d: ChiSquared) -> f64 { d.g.shape() }
+@inline pub fn ChiSquared.rate(d: ChiSquared) -> f64 { d.g.rate() }
+@inline pub fn ChiSquared.pdf(d: ChiSquared, x: f64) -> f64 { d.g.pdf(x) }
+@inline pub fn ChiSquared.ln_pdf(d: ChiSquared, x: f64) -> f64 { d.g.ln_pdf(x) }
+@inline pub fn ChiSquared.cdf(d: ChiSquared, x: f64) -> f64 { d.g.cdf(x) }
+@inline pub fn ChiSquared.sf(d: ChiSquared, x: f64) -> f64 { d.g.sf(x) }
+@inline pub fn ChiSquared.try_inverse_cdf(d: ChiSquared, p: f64) -> f64 fails { InverseCdfError } { d.g.try_inverse_cdf(p)? }
+@inline pub fn ChiSquared.inverse_cdf(d: ChiSquared, p: f64) -> f64 { d.g.inverse_cdf(p) }
+@inline pub fn ChiSquared.mean(d: ChiSquared) -> Option<f64> { d.g.mean() }
+@inline pub fn ChiSquared.variance(d: ChiSquared) -> Option<f64> { d.g.variance() }
+@inline pub fn ChiSquared.std_dev(d: ChiSquared) -> Option<f64> { d.g.std_dev() }
+@inline pub fn ChiSquared.entropy(d: ChiSquared) -> Option<f64> { d.g.entropy() }
+@inline pub fn ChiSquared.skewness(d: ChiSquared) -> Option<f64> { d.g.skewness() }
+@inline pub fn ChiSquared.mode(d: ChiSquared) -> Option<f64> { d.g.mode() }
+@inline pub fn ChiSquared.min(_: ChiSquared) -> f64 { 0.0 }
+@inline pub fn ChiSquared.max(_: ChiSquared) -> f64 { std.f64.INFINITY }
+
+pub fn ChiSquared.median(d: ChiSquared) -> f64 {
+    if d.freedom_val < 1.0 {
+        d.freedom_val - 2.0 / 3.0 + 12.0 / (81.0 * d.freedom_val)
+            - 8.0 / (729.0 * d.freedom_val * d.freedom_val)
+    } else {
+        d.freedom_val - 2.0 / 3.0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Beta
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Beta` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum BetaError {
+    /// Shape A is `NaN`, infinite, zero, or negative.
+    ShapeAInvalid,
+    /// Shape B is `NaN`, infinite, zero, or negative.
+    ShapeBInvalid,
+}
+
+/// Beta distribution `Beta(shape_a, shape_b)` supported on `[0, 1]`.
+@derive(Copy, std.Show)
+pub struct Beta {
+    priv a: f64,
+    priv b: f64,
+}
+
+pub fn Beta.new(shape_a: f64, shape_b: f64) -> Beta fails { BetaError } {
+    if shape_a.is_nan() || shape_a.is_infinite() || shape_a <= 0.0 {
+        fail .ShapeAInvalid
+    }
+    if shape_b.is_nan() || shape_b.is_infinite() || shape_b <= 0.0 {
+        fail .ShapeBInvalid
+    }
+    Beta { a: shape_a, b: shape_b }
+}
+
+@inline pub fn Beta.shape_a(d: Beta) -> f64 { d.a }
+@inline pub fn Beta.shape_b(d: Beta) -> f64 { d.b }
+
+pub fn Beta.pdf(d: Beta, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x < 0.0 || x > 1.0 {
+        0.0
+    } else if d.a == 1.0 && d.b == 1.0 {
+        1.0
+    } else if d.a > 80.0 || d.b > 80.0 {
+        d.ln_pdf(x).exp()
+    } else {
+        let bb: f64 = gamma(d.a + d.b) / (gamma(d.a) * gamma(d.b))
+        bb * x.pow(d.a - 1.0) * (1.0 - x).pow(d.b - 1.0)
+    }
+}
+
+pub fn Beta.ln_pdf(d: Beta, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x < 0.0 || x > 1.0 {
+        std.f64.NEG_INFINITY
+    } else if d.a == 1.0 && d.b == 1.0 {
+        0.0
+    } else {
+        let aa: f64 = ln_gamma(d.a + d.b) - ln_gamma(d.a) - ln_gamma(d.b)
+        let bb: f64 = if x == 0.0 {
+            if d.a < 1.0 {
+                std.f64.INFINITY
+            } else if d.a == 1.0 {
+                0.0
+            } else {
+                std.f64.NEG_INFINITY
+            }
+        } else {
+            (d.a - 1.0) * x.ln()
+        }
+        let cc: f64 = if x == 1.0 {
+            if d.b < 1.0 {
+                std.f64.INFINITY
+            } else if d.b == 1.0 {
+                0.0
+            } else {
+                std.f64.NEG_INFINITY
+            }
+        } else {
+            (d.b - 1.0) * (1.0 - x).ln()
+        }
+        aa + bb + cc
+    }
+}
+
+pub fn Beta.cdf(d: Beta, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x < 0.0 {
+        0.0
+    } else if x >= 1.0 {
+        1.0
+    } else if d.a == 1.0 && d.b == 1.0 {
+        x
+    } else {
+        beta_reg_unchecked(d.a, d.b, x)
+    }
+}
+
+pub fn Beta.sf(d: Beta, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x < 0.0 {
+        1.0
+    } else if x >= 1.0 {
+        0.0
+    } else if d.a == 1.0 && d.b == 1.0 {
+        1.0 - x
+    } else if x < (d.a + 1.0) / (d.a + d.b + 2.0) {
+        1.0 - beta_reg_unchecked(d.a, d.b, x)
+    } else {
+        beta_reg_unchecked(d.b, d.a, 1.0 - x)
+    }
+}
+
+pub fn Beta.try_inverse_cdf(d: Beta, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    inv_beta_reg_unchecked(d.a, d.b, p)
+}
+
+@inline
+pub fn Beta.inverse_cdf(d: Beta, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn Beta.mean(d: Beta) -> Option<f64> { .Some(d.a / (d.a + d.b)) }
+
+pub fn Beta.variance(d: Beta) -> Option<f64> {
+    let s: f64 = d.a + d.b
+    .Some((d.a * d.b) / (s * s * (s + 1.0)))
+}
+
+pub fn Beta.std_dev(d: Beta) -> Option<f64> {
+    match d.variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+pub fn Beta.entropy(d: Beta) -> Option<f64> {
+    .Some(
+        ln_beta(d.a, d.b)
+            - (d.a - 1.0) * digamma(d.a)
+            - (d.b - 1.0) * digamma(d.b)
+            + (d.a + d.b - 2.0) * digamma(d.a + d.b),
+    )
+}
+
+pub fn Beta.skewness(d: Beta) -> Option<f64> {
+    .Some(
+        2.0 * (d.b - d.a) * (d.a + d.b + 1.0).sqrt()
+            / ((d.a + d.b + 2.0) * (d.a * d.b).sqrt()),
+    )
+}
+
+pub fn Beta.mode(d: Beta) -> Option<f64> {
+    if d.a <= 1.0 || d.b <= 1.0 {
+        .None
+    } else {
+        .Some((d.a - 1.0) / (d.a + d.b - 2.0))
+    }
+}
+
+@inline pub fn Beta.min(_: Beta) -> f64 { 0.0 }
+@inline pub fn Beta.max(_: Beta) -> f64 { 1.0 }
+
+// ---------------------------------------------------------------------------
+// 6. Exp
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing an `Exp` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum ExpError {
+    /// Rate is `NaN`, zero, or negative.
+    RateInvalid,
+}
+
+/// Exponential distribution `Exp(rate)`.
+@derive(Copy, std.Show)
+pub struct Exp {
+    priv rate_val: f64,
+}
+
+pub fn Exp.new(rate: f64) -> Exp fails { ExpError } {
+    if rate.is_nan() || rate <= 0.0 {
+        fail .RateInvalid
+    }
+    Exp { rate_val: rate }
+}
+
+@inline pub fn Exp.rate(d: Exp) -> f64 { d.rate_val }
+
+@inline
+pub fn Exp.pdf(d: Exp, x: f64) -> f64 {
+    if x < 0.0 { 0.0 } else { d.rate_val * (-d.rate_val * x).exp() }
+}
+
+@inline
+pub fn Exp.ln_pdf(d: Exp, x: f64) -> f64 {
+    if x < 0.0 { std.f64.NEG_INFINITY } else { d.rate_val.ln() - d.rate_val * x }
+}
+
+@inline
+pub fn Exp.cdf(d: Exp, x: f64) -> f64 {
+    if x < 0.0 { 0.0 } else { 1.0 - (-d.rate_val * x).exp() }
+}
+
+@inline
+pub fn Exp.sf(d: Exp, x: f64) -> f64 {
+    if x < 0.0 { 1.0 } else { (-d.rate_val * x).exp() }
+}
+
+@inline
+pub fn Exp.try_inverse_cdf(d: Exp, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    -(-p).log1p() / d.rate_val
+}
+
+@inline
+pub fn Exp.inverse_cdf(d: Exp, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn Exp.mean(d: Exp) -> Option<f64> { .Some(1.0 / d.rate_val) }
+@inline pub fn Exp.variance(d: Exp) -> Option<f64> { .Some(1.0 / (d.rate_val * d.rate_val)) }
+@inline pub fn Exp.std_dev(d: Exp) -> Option<f64> { .Some(1.0 / d.rate_val) }
+@inline pub fn Exp.entropy(d: Exp) -> Option<f64> { .Some(1.0 - d.rate_val.ln()) }
+@inline pub fn Exp.skewness(_: Exp) -> Option<f64> { .Some(2.0) }
+@inline pub fn Exp.median(d: Exp) -> f64 { LN_2 / d.rate_val }
+@inline pub fn Exp.mode(_: Exp) -> Option<f64> { .Some(0.0) }
+@inline pub fn Exp.min(_: Exp) -> f64 { 0.0 }
+@inline pub fn Exp.max(_: Exp) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 7. Weibull
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Weibull` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum WeibullError {
+    /// Shape is `NaN`, zero, or negative.
+    ShapeInvalid,
+    /// Scale is `NaN`, zero, or negative.
+    ScaleInvalid,
+}
+
+/// Weibull distribution `Weibull(shape, scale)`.
+@derive(Copy, std.Show)
+pub struct Weibull {
+    priv shape_val: f64,
+    priv scale_val: f64,
+    priv scale_pow_shape_inv: f64,
+}
+
+pub fn Weibull.new(shape: f64, scale: f64) -> Weibull fails { WeibullError } {
+    if shape.is_nan() || shape <= 0.0 {
+        fail .ShapeInvalid
+    }
+    if scale.is_nan() || scale <= 0.0 {
+        fail .ScaleInvalid
+    }
+    Weibull {
+        shape_val: shape,
+        scale_val: scale,
+        scale_pow_shape_inv: scale.pow(-shape),
+    }
+}
+
+@inline pub fn Weibull.shape(d: Weibull) -> f64 { d.shape_val }
+@inline pub fn Weibull.scale(d: Weibull) -> f64 { d.scale_val }
+
+pub fn Weibull.pdf(d: Weibull, x: f64) -> f64 {
+    if x < 0.0 {
+        0.0
+    } else if x == 0.0 && d.shape_val == 1.0 {
+        1.0 / d.scale_val
+    } else if x.is_infinite() {
+        0.0
+    } else {
+        d.shape_val
+            * (x / d.scale_val).pow(d.shape_val - 1.0)
+            * (-(x.pow(d.shape_val)) * d.scale_pow_shape_inv).exp()
+            / d.scale_val
+    }
+}
+
+pub fn Weibull.ln_pdf(d: Weibull, x: f64) -> f64 {
+    if x < 0.0 {
+        std.f64.NEG_INFINITY
+    } else if x == 0.0 && d.shape_val == 1.0 {
+        0.0 - d.scale_val.ln()
+    } else if x.is_infinite() {
+        std.f64.NEG_INFINITY
+    } else {
+        d.shape_val.ln() + (d.shape_val - 1.0) * (x / d.scale_val).ln()
+            - x.pow(d.shape_val) * d.scale_pow_shape_inv
+            - d.scale_val.ln()
+    }
+}
+
+@inline
+pub fn Weibull.cdf(d: Weibull, x: f64) -> f64 {
+    if x < 0.0 {
+        0.0
+    } else {
+        -(-x.pow(d.shape_val) * d.scale_pow_shape_inv).expm1()
+    }
+}
+
+@inline
+pub fn Weibull.sf(d: Weibull, x: f64) -> f64 {
+    if x < 0.0 {
+        1.0
+    } else {
+        (-x.pow(d.shape_val) * d.scale_pow_shape_inv).exp()
+    }
+}
+
+pub fn Weibull.try_inverse_cdf(d: Weibull, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    (-((-p).log1p() / d.scale_pow_shape_inv)).pow(1.0 / d.shape_val)
+}
+
+@inline
+pub fn Weibull.inverse_cdf(d: Weibull, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+pub fn Weibull.mean(d: Weibull) -> Option<f64> {
+    .Some(d.scale_val * gamma(1.0 + 1.0 / d.shape_val))
+}
+
+pub fn Weibull.variance(d: Weibull) -> Option<f64> {
+    let m: f64 = d.scale_val * gamma(1.0 + 1.0 / d.shape_val)
+    .Some(d.scale_val * d.scale_val * gamma(1.0 + 2.0 / d.shape_val) - m * m)
+}
+
+pub fn Weibull.std_dev(d: Weibull) -> Option<f64> {
+    match d.variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+pub fn Weibull.entropy(d: Weibull) -> Option<f64> {
+    .Some(EULER_MASCHERONI * (1.0 - 1.0 / d.shape_val) + (d.scale_val / d.shape_val).ln() + 1.0)
+}
+
+pub fn Weibull.skewness(d: Weibull) -> Option<f64> {
+    let mu: f64 = d.scale_val * gamma(1.0 + 1.0 / d.shape_val)
+    let sigma2: f64 = d.scale_val * d.scale_val * gamma(1.0 + 2.0 / d.shape_val) - mu * mu
+    let sigma: f64 = sigma2.sqrt()
+    let sigma3: f64 = sigma2 * sigma
+    let s3: f64 = d.scale_val * d.scale_val * d.scale_val
+    .Some((s3 * gamma(1.0 + 3.0 / d.shape_val) - 3.0 * sigma2 * mu - mu * mu * mu) / sigma3)
+}
+
+@inline pub fn Weibull.median(d: Weibull) -> f64 { d.scale_val * LN_2.pow(1.0 / d.shape_val) }
+
+pub fn Weibull.mode(d: Weibull) -> Option<f64> {
+    if d.shape_val <= 1.0 {
+        .Some(0.0)
+    } else {
+        .Some(d.scale_val * ((d.shape_val - 1.0) / d.shape_val).pow(1.0 / d.shape_val))
+    }
+}
+
+@inline pub fn Weibull.min(_: Weibull) -> f64 { 0.0 }
+@inline pub fn Weibull.max(_: Weibull) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 8. LogNormal
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `LogNormal` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum LogNormalError {
+    /// Location is `NaN`.
+    LocationInvalid,
+    /// Scale is `NaN`, zero, or negative.
+    ScaleInvalid,
+}
+
+/// Log-normal distribution `LogNormal(location, scale^2)`.
+@derive(Copy, std.Show)
+pub struct LogNormal {
+    priv loc: f64,
+    priv scl: f64,
+}
+
+pub fn LogNormal.new(location: f64, scale: f64) -> LogNormal fails { LogNormalError } {
+    if location.is_nan() {
+        fail .LocationInvalid
+    }
+    if scale.is_nan() || scale <= 0.0 {
+        fail .ScaleInvalid
+    }
+    LogNormal { loc: location, scl: scale }
+}
+
+@inline pub fn LogNormal.location(d: LogNormal) -> f64 { d.loc }
+@inline pub fn LogNormal.scale(d: LogNormal) -> f64 { d.scl }
+
+pub fn LogNormal.pdf(d: LogNormal, x: f64) -> f64 {
+    if x <= 0.0 || x.is_infinite() {
+        0.0
+    } else {
+        let z: f64 = (x.ln() - d.loc) / d.scl
+        (-0.5 * z * z).exp() / (x * SQRT_2PI * d.scl)
+    }
+}
+
+pub fn LogNormal.ln_pdf(d: LogNormal, x: f64) -> f64 {
+    if x <= 0.0 || x.is_infinite() {
+        std.f64.NEG_INFINITY
+    } else {
+        let z: f64 = (x.ln() - d.loc) / d.scl
+        (-0.5 * z * z) - LN_SQRT_2PI - (x * d.scl).ln()
+    }
+}
+
+pub fn LogNormal.cdf(d: LogNormal, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x <= 0.0 {
+        0.0
+    } else if x.is_infinite() {
+        1.0
+    } else {
+        0.5 * erfc((d.loc - x.ln()) / (d.scl * SQRT_2))
+    }
+}
+
+pub fn LogNormal.sf(d: LogNormal, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x <= 0.0 {
+        1.0
+    } else if x.is_infinite() {
+        0.0
+    } else {
+        0.5 * erfc((x.ln() - d.loc) / (d.scl * SQRT_2))
+    }
+}
+
+pub fn LogNormal.try_inverse_cdf(d: LogNormal, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p == 0.0 {
+        0.0
+    } else if p == 1.0 {
+        std.f64.INFINITY
+    } else {
+        (d.loc - (d.scl * SQRT_2 * erfc_inv(2.0 * p))).exp()
+    }
+}
+
+@inline
+pub fn LogNormal.inverse_cdf(d: LogNormal, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn LogNormal.mean(d: LogNormal) -> Option<f64> { .Some((d.loc + d.scl * d.scl / 2.0).exp()) }
+
+pub fn LogNormal.variance(d: LogNormal) -> Option<f64> {
+    let s2: f64 = d.scl * d.scl
+    .Some((s2.exp() - 1.0) * (d.loc + d.loc + s2).exp())
+}
+
+pub fn LogNormal.std_dev(d: LogNormal) -> Option<f64> {
+    match d.variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+@inline pub fn LogNormal.entropy(d: LogNormal) -> Option<f64> { .Some(0.5 + d.scl.ln() + d.loc + LN_SQRT_2PI) }
+
+pub fn LogNormal.skewness(d: LogNormal) -> Option<f64> {
+    let exps2: f64 = (d.scl * d.scl).exp()
+    .Some((exps2 + 2.0) * (exps2 - 1.0).sqrt())
+}
+
+@inline pub fn LogNormal.median(d: LogNormal) -> f64 { d.loc.exp() }
+@inline pub fn LogNormal.mode(d: LogNormal) -> Option<f64> { .Some((d.loc - d.scl * d.scl).exp()) }
+@inline pub fn LogNormal.min(_: LogNormal) -> f64 { 0.0 }
+@inline pub fn LogNormal.max(_: LogNormal) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 9. Uniform
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a continuous `Uniform` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum UniformError {
+    /// Minimum is `NaN` or infinite.
+    MinInvalid,
+    /// Maximum is `NaN` or infinite.
+    MaxInvalid,
+    /// Maximum is not strictly greater than minimum.
+    MaxNotGreaterThanMin,
+}
+
+/// Continuous uniform distribution `Uniform(min, max)`.
+@derive(Copy, std.Show)
+pub struct Uniform {
+    priv lo: f64,
+    priv hi: f64,
+}
+
+pub fn Uniform.new(min: f64, max: f64) -> Uniform fails { UniformError } {
+    if !min.is_finite() {
+        fail .MinInvalid
+    }
+    if !max.is_finite() {
+        fail .MaxInvalid
+    }
+    if !(min < max) {
+        fail .MaxNotGreaterThanMin
+    }
+    Uniform { lo: min, hi: max }
+}
+
+pub fn Uniform.standard() -> Uniform {
+    Uniform { lo: 0.0, hi: 1.0 }
+}
+
+@inline pub fn Uniform.min(d: Uniform) -> f64 { d.lo }
+@inline pub fn Uniform.max(d: Uniform) -> f64 { d.hi }
+
+@inline
+pub fn Uniform.pdf(d: Uniform, x: f64) -> f64 {
+    if x < d.lo || x > d.hi { 0.0 } else { 1.0 / (d.hi - d.lo) }
+}
+
+@inline
+pub fn Uniform.ln_pdf(d: Uniform, x: f64) -> f64 {
+    if x < d.lo || x > d.hi { std.f64.NEG_INFINITY } else { -(d.hi - d.lo).ln() }
+}
+
+@inline
+pub fn Uniform.cdf(d: Uniform, x: f64) -> f64 {
+    if x <= d.lo { 0.0 } else if x >= d.hi { 1.0 } else { (x - d.lo) / (d.hi - d.lo) }
+}
+
+@inline
+pub fn Uniform.sf(d: Uniform, x: f64) -> f64 {
+    if x <= d.lo { 1.0 } else if x >= d.hi { 0.0 } else { (d.hi - x) / (d.hi - d.lo) }
+}
+
+pub fn Uniform.try_inverse_cdf(d: Uniform, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p == 0.0 {
+        d.lo
+    } else if p == 1.0 {
+        d.hi
+    } else {
+        (d.hi - d.lo) * p + d.lo
+    }
+}
+
+@inline
+pub fn Uniform.inverse_cdf(d: Uniform, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn Uniform.mean(d: Uniform) -> Option<f64> { .Some((d.lo + d.hi) / 2.0) }
+@inline pub fn Uniform.variance(d: Uniform) -> Option<f64> { .Some((d.hi - d.lo) * (d.hi - d.lo) / 12.0) }
+@inline pub fn Uniform.std_dev(d: Uniform) -> Option<f64> { .Some(((d.hi - d.lo) * (d.hi - d.lo) / 12.0).sqrt()) }
+@inline pub fn Uniform.entropy(d: Uniform) -> Option<f64> { .Some((d.hi - d.lo).ln()) }
+@inline pub fn Uniform.skewness(_: Uniform) -> Option<f64> { .Some(0.0) }
+@inline pub fn Uniform.median(d: Uniform) -> f64 { (d.lo + d.hi) / 2.0 }
+@inline pub fn Uniform.mode(d: Uniform) -> Option<f64> { .Some((d.lo + d.hi) / 2.0) }
+
+// ---------------------------------------------------------------------------
+// 10. Cauchy
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Cauchy` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum CauchyError {
+    /// Location is `NaN`.
+    LocationInvalid,
+    /// Scale is `NaN`, zero, or negative.
+    ScaleInvalid,
+}
+
+/// Cauchy (Lorentz) distribution `Cauchy(location, scale)`.
+@derive(Copy, std.Show)
+pub struct Cauchy {
+    priv loc: f64,
+    priv scl: f64,
+}
+
+pub fn Cauchy.new(location: f64, scale: f64) -> Cauchy fails { CauchyError } {
+    if location.is_nan() {
+        fail .LocationInvalid
+    }
+    if scale.is_nan() || scale <= 0.0 {
+        fail .ScaleInvalid
+    }
+    Cauchy { loc: location, scl: scale }
+}
+
+@inline pub fn Cauchy.location(d: Cauchy) -> f64 { d.loc }
+@inline pub fn Cauchy.scale(d: Cauchy) -> f64 { d.scl }
+
+@inline
+pub fn Cauchy.pdf(d: Cauchy, x: f64) -> f64 {
+    let z: f64 = (x - d.loc) / d.scl
+    1.0 / (std.f64.PI * d.scl * (1.0 + z * z))
+}
+
+@inline
+pub fn Cauchy.ln_pdf(d: Cauchy, x: f64) -> f64 {
+    let z: f64 = (x - d.loc) / d.scl
+    -(std.f64.PI * d.scl * (1.0 + z * z)).ln()
+}
+
+@inline
+pub fn Cauchy.cdf(d: Cauchy, x: f64) -> f64 {
+    FRAC_1_PI * ((x - d.loc) / d.scl).atan() + 0.5
+}
+
+@inline
+pub fn Cauchy.sf(d: Cauchy, x: f64) -> f64 {
+    FRAC_1_PI * ((d.loc - x) / d.scl).atan() + 0.5
+}
+
+pub fn Cauchy.try_inverse_cdf(d: Cauchy, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p == 0.0 {
+        std.f64.NEG_INFINITY
+    } else if p == 1.0 {
+        std.f64.INFINITY
+    } else {
+        d.loc + d.scl * (std.f64.PI * (p - 0.5)).tan()
+    }
+}
+
+@inline
+pub fn Cauchy.inverse_cdf(d: Cauchy, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn Cauchy.mean(_: Cauchy) -> Option<f64> { .None }
+@inline pub fn Cauchy.variance(_: Cauchy) -> Option<f64> { .None }
+@inline pub fn Cauchy.std_dev(_: Cauchy) -> Option<f64> { .None }
+@inline pub fn Cauchy.entropy(d: Cauchy) -> Option<f64> { .Some((4.0 * std.f64.PI * d.scl).ln()) }
+@inline pub fn Cauchy.skewness(_: Cauchy) -> Option<f64> { .None }
+@inline pub fn Cauchy.median(d: Cauchy) -> f64 { d.loc }
+@inline pub fn Cauchy.mode(d: Cauchy) -> Option<f64> { .Some(d.loc) }
+@inline pub fn Cauchy.min(_: Cauchy) -> f64 { std.f64.NEG_INFINITY }
+@inline pub fn Cauchy.max(_: Cauchy) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 11. Laplace
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Laplace` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum LaplaceError {
+    /// Location is `NaN`.
+    LocationInvalid,
+    /// Scale is `NaN`, zero, or negative.
+    ScaleInvalid,
+}
+
+/// Laplace (double exponential) distribution `Laplace(location, scale)`.
+@derive(Copy, std.Show)
+pub struct Laplace {
+    priv loc: f64,
+    priv scl: f64,
+}
+
+pub fn Laplace.new(location: f64, scale: f64) -> Laplace fails { LaplaceError } {
+    if location.is_nan() {
+        fail .LocationInvalid
+    }
+    if scale.is_nan() || scale <= 0.0 {
+        fail .ScaleInvalid
+    }
+    Laplace { loc: location, scl: scale }
+}
+
+@inline pub fn Laplace.location(d: Laplace) -> f64 { d.loc }
+@inline pub fn Laplace.scale(d: Laplace) -> f64 { d.scl }
+
+@inline
+pub fn Laplace.pdf(d: Laplace, x: f64) -> f64 {
+    (-(x - d.loc).abs() / d.scl).exp() / (2.0 * d.scl)
+}
+
+@inline
+pub fn Laplace.ln_pdf(d: Laplace, x: f64) -> f64 {
+    (-(x - d.loc).abs() / d.scl) - (2.0 * d.scl).ln()
+}
+
+@inline
+pub fn Laplace.cdf(d: Laplace, x: f64) -> f64 {
+    let y: f64 = (-(x - d.loc).abs() / d.scl).exp() / 2.0
+    if x >= d.loc { 1.0 - y } else { y }
+}
+
+@inline
+pub fn Laplace.sf(d: Laplace, x: f64) -> f64 {
+    let y: f64 = (-(x - d.loc).abs() / d.scl).exp() / 2.0
+    if x >= d.loc { y } else { 1.0 - y }
+}
+
+pub fn Laplace.try_inverse_cdf(d: Laplace, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p == 0.0 {
+        std.f64.NEG_INFINITY
+    } else if p == 1.0 {
+        std.f64.INFINITY
+    } else if p <= 0.5 {
+        d.loc + d.scl * (2.0 * p).ln()
+    } else {
+        d.loc - d.scl * (2.0 - 2.0 * p).ln()
+    }
+}
+
+@inline
+pub fn Laplace.inverse_cdf(d: Laplace, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+@inline pub fn Laplace.mean(d: Laplace) -> Option<f64> { .Some(d.loc) }
+@inline pub fn Laplace.variance(d: Laplace) -> Option<f64> { .Some(2.0 * d.scl * d.scl) }
+@inline pub fn Laplace.std_dev(d: Laplace) -> Option<f64> { .Some(SQRT_2 * d.scl) }
+@inline pub fn Laplace.entropy(d: Laplace) -> Option<f64> { .Some((2.0 * d.scl).ln() + 1.0) }
+@inline pub fn Laplace.skewness(_: Laplace) -> Option<f64> { .Some(0.0) }
+@inline pub fn Laplace.median(d: Laplace) -> f64 { d.loc }
+@inline pub fn Laplace.mode(d: Laplace) -> Option<f64> { .Some(d.loc) }
+@inline pub fn Laplace.min(_: Laplace) -> f64 { std.f64.NEG_INFINITY }
+@inline pub fn Laplace.max(_: Laplace) -> f64 { std.f64.INFINITY }
+
+// ---------------------------------------------------------------------------
+// 12. FisherSnedecor
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `FisherSnedecor` (F) distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum FisherSnedecorError {
+    /// `freedom_1` is `NaN`, infinite, zero, or negative.
+    Freedom1Invalid,
+    /// `freedom_2` is `NaN`, infinite, zero, or negative.
+    Freedom2Invalid,
+}
+
+/// Fisher-Snedecor F-distribution `F(freedom_1, freedom_2)`.
+@derive(Copy, std.Show)
+pub struct FisherSnedecor {
+    priv d1: f64,
+    priv d2: f64,
+}
+
+pub fn FisherSnedecor.new(freedom_1: f64, freedom_2: f64) -> FisherSnedecor fails { FisherSnedecorError } {
+    if !freedom_1.is_finite() || freedom_1 <= 0.0 {
+        fail .Freedom1Invalid
+    }
+    if !freedom_2.is_finite() || freedom_2 <= 0.0 {
+        fail .Freedom2Invalid
+    }
+    FisherSnedecor { d1: freedom_1, d2: freedom_2 }
+}
+
+@inline pub fn FisherSnedecor.freedom_1(d: FisherSnedecor) -> f64 { d.d1 }
+@inline pub fn FisherSnedecor.freedom_2(d: FisherSnedecor) -> f64 { d.d2 }
+
+pub fn FisherSnedecor.pdf(d: FisherSnedecor, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x.is_infinite() || x <= 0.0 {
+        0.0
+    } else {
+        d.ln_pdf(x).exp()
+    }
+}
+
+pub fn FisherSnedecor.ln_pdf(d: FisherSnedecor, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x.is_infinite() || x <= 0.0 {
+        std.f64.NEG_INFINITY
+    } else {
+        0.5 * (d.d1 * (d.d1 * x).ln() + d.d2 * d.d2.ln()
+            - (d.d1 + d.d2) * (d.d1 * x + d.d2).ln())
+            - x.ln()
+            - ln_beta(d.d1 / 2.0, d.d2 / 2.0)
+    }
+}
+
+pub fn FisherSnedecor.cdf(d: FisherSnedecor, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x < 0.0 {
+        0.0
+    } else if x.is_infinite() {
+        1.0
+    } else {
+        beta_reg_unchecked(d.d1 / 2.0, d.d2 / 2.0, d.d1 * x / (d.d1 * x + d.d2))
+    }
+}
+
+pub fn FisherSnedecor.sf(d: FisherSnedecor, x: f64) -> f64 {
+    if x.is_nan() {
+        std.f64.NAN
+    } else if x < 0.0 {
+        1.0
+    } else if x.is_infinite() {
+        0.0
+    } else {
+        beta_reg_unchecked(d.d2 / 2.0, d.d1 / 2.0, d.d2 / (d.d1 * x + d.d2))
+    }
+}
+
+pub fn FisherSnedecor.try_inverse_cdf(d: FisherSnedecor, p: f64) -> f64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p == 0.0 {
+        0.0
+    } else if p == 1.0 {
+        std.f64.INFINITY
+    } else {
+        let z: f64 = inv_beta_reg_unchecked(d.d1 / 2.0, d.d2 / 2.0, p)
+        d.d2 / (d.d1 * (1.0 / z - 1.0))
+    }
+}
+
+@inline
+pub fn FisherSnedecor.inverse_cdf(d: FisherSnedecor, p: f64) -> f64 {
+    d.try_inverse_cdf(p) ?? std.f64.NAN
+}
+
+pub fn FisherSnedecor.mean(d: FisherSnedecor) -> Option<f64> {
+    if d.d2 <= 2.0 { .None } else { .Some(d.d2 / (d.d2 - 2.0)) }
+}
+
+pub fn FisherSnedecor.variance(d: FisherSnedecor) -> Option<f64> {
+    if d.d2 <= 4.0 {
+        .None
+    } else {
+        let dm2: f64 = d.d2 - 2.0
+        .Some((2.0 * d.d2 * d.d2 * (d.d1 + dm2)) / (d.d1 * dm2 * dm2 * (d.d2 - 4.0)))
+    }
+}
+
+pub fn FisherSnedecor.std_dev(d: FisherSnedecor) -> Option<f64> {
+    match d.variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+pub fn FisherSnedecor.skewness(d: FisherSnedecor) -> Option<f64> {
+    if d.d2 <= 6.0 {
+        .None
+    } else {
+        .Some(
+            ((2.0 * d.d1 + d.d2 - 2.0) * (8.0 * (d.d2 - 4.0)).sqrt())
+                / ((d.d2 - 6.0) * (d.d1 * (d.d1 + d.d2 - 2.0)).sqrt()),
+        )
+    }
+}
+
+pub fn FisherSnedecor.mode(d: FisherSnedecor) -> Option<f64> {
+    if d.d1 <= 2.0 {
+        .None
+    } else {
+        .Some((d.d2 * (d.d1 - 2.0)) / (d.d1 * (d.d2 + 2.0)))
+    }
+}
+
+@inline pub fn FisherSnedecor.min(_: FisherSnedecor) -> f64 { 0.0 }
+@inline pub fn FisherSnedecor.max(_: FisherSnedecor) -> f64 { std.f64.INFINITY }

@@ -1,0 +1,295 @@
+/// Beta, log-beta, incomplete beta, regularized incomplete beta (`beta_reg`),
+/// and inverse regularized incomplete beta (`inv_beta_reg`) functions matching
+/// `statrs 0.19.1` numerical parity with zero heap allocations.
+namespace statrs
+
+priv const BETA_MODULE_EPS: f64 = 1e-15
+
+/// Errors returned by checked beta functions.
+@derive(Copy, std.Eq, std.Show)
+pub enum BetaFuncError {
+    /// Parameter `a` is `NaN`, zero, or negative.
+    ANotGreaterThanZero,
+    /// Parameter `b` is `NaN`, zero, or negative.
+    BNotGreaterThanZero,
+    /// Parameter `x` is `NaN` or outside `[0, 1]`.
+    XOutOfRange,
+}
+
+/// Computes the checked natural logarithm of the beta function `ln(B(a, b))`.
+pub fn checked_ln_beta(a: f64, b: f64) -> f64 fails { BetaFuncError } {
+    if a.is_nan() || a <= 0.0 {
+        fail .ANotGreaterThanZero
+    }
+    if b.is_nan() || b <= 0.0 {
+        fail .BNotGreaterThanZero
+    }
+    ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b)
+}
+
+/// Computes `ln(B(a, b))`. Returns `NaN` if `a <= 0` or `b <= 0`.
+pub fn ln_beta(a: f64, b: f64) -> f64 {
+    checked_ln_beta(a, b) ?? std.f64.NAN
+}
+
+/// Computes the checked beta function `B(a, b) = Gamma(a) * Gamma(b) / Gamma(a + b)`.
+pub fn checked_beta(a: f64, b: f64) -> f64 fails { BetaFuncError } {
+    checked_ln_beta(a, b)?.exp()
+}
+
+/// Computes `B(a, b)`. Returns `NaN` if `a <= 0` or `b <= 0`.
+pub fn beta(a: f64, b: f64) -> f64 {
+    checked_beta(a, b) ?? std.f64.NAN
+}
+
+/// Internal unchecked regularized lower incomplete beta `I_x(a, b)` for
+/// `a > 0`, `b > 0`, `x in [0, 1]` via Lentz's continued fraction with symmetry
+/// transform.
+pub fn beta_reg_unchecked(a_in: f64, b_in: f64, x_in: f64) -> f64 {
+    let bt: f64 = if x_in == 0.0 || (x_in - 1.0).abs() <= BETA_MODULE_EPS {
+        0.0
+    } else {
+        (ln_gamma(a_in + b_in) - ln_gamma(a_in) - ln_gamma(b_in)
+            + a_in * x_in.ln()
+            + b_in * (1.0 - x_in).ln())
+            .exp()
+    }
+
+    let symm_transform: bool = x_in >= (a_in + 1.0) / (a_in + b_in + 2.0)
+    let eps: f64 = F64_PREC
+    let fpmin: f64 = std.f64.MIN_POSITIVE / eps
+
+    let a: f64 = a_in
+    let b: f64 = b_in
+    let x: f64 = x_in
+    if symm_transform {
+        let swap: f64 = a
+        x = 1.0 - x
+        a = b
+        b = swap
+    }
+
+    let qab: f64 = a + b
+    let qap: f64 = a + 1.0
+    let qam: f64 = a - 1.0
+    let c: f64 = 1.0
+    let d: f64 = 1.0 - qab * x / qap
+
+    if d.abs() < fpmin {
+        d = fpmin
+    }
+    d = 1.0 / d
+    let h: f64 = d
+
+    let m_int: u64 = 1u64
+    while m_int < 141u64 {
+        let m: f64 = m_int.to_f64()
+        let m2: f64 = m * 2.0
+        let aa: f64 = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if d.abs() < fpmin {
+            d = fpmin
+        }
+        c = 1.0 + aa / c
+        if c.abs() < fpmin {
+            c = fpmin
+        }
+        d = 1.0 / d
+        h = h * d * c
+
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if d.abs() < fpmin {
+            d = fpmin
+        }
+        c = 1.0 + aa / c
+        if c.abs() < fpmin {
+            c = fpmin
+        }
+        d = 1.0 / d
+        let del: f64 = d * c
+        h = h * del
+
+        if (del - 1.0).abs() <= eps {
+            return if symm_transform {
+                1.0 - bt * h / a
+            } else {
+                bt * h / a
+            }
+        }
+        m_int += 1u64
+    }
+
+    if symm_transform {
+        1.0 - bt * h / a
+    } else {
+        bt * h / a
+    }
+}
+
+/// Computes the checked regularized lower incomplete beta function `I_x(a, b)`.
+pub fn checked_beta_reg(a: f64, b: f64, x: f64) -> f64 fails { BetaFuncError } {
+    if a.is_nan() || a <= 0.0 {
+        fail .ANotGreaterThanZero
+    }
+    if b.is_nan() || b <= 0.0 {
+        fail .BNotGreaterThanZero
+    }
+    if x.is_nan() || x < 0.0 || x > 1.0 {
+        fail .XOutOfRange
+    }
+    beta_reg_unchecked(a, b, x)
+}
+
+/// Computes the regularized lower incomplete beta function `I_x(a, b)`.
+/// Returns `NaN` on out-of-domain inputs.
+pub fn beta_reg(a: f64, b: f64, x: f64) -> f64 {
+    checked_beta_reg(a, b, x) ?? std.f64.NAN
+}
+
+/// Computes the checked unregularized lower incomplete beta function `B(a, b, x)`.
+pub fn checked_beta_inc(a: f64, b: f64, x: f64) -> f64 fails { BetaFuncError } {
+    let reg: f64 = checked_beta_reg(a, b, x)?
+    let bval: f64 = checked_beta(a, b)?
+    reg * bval
+}
+
+/// Computes the unregularized lower incomplete beta function `B(a, b, x)`.
+pub fn beta_inc(a: f64, b: f64, x: f64) -> f64 {
+    checked_beta_inc(a, b, x) ?? std.f64.NAN
+}
+
+/// Internal unchecked inverse of the regularized incomplete beta function
+/// (Algorithms AS 64, AS 109, and Remark AS R83, matching `statrs 0.19.1`).
+pub fn inv_beta_reg_unchecked(a_in: f64, b_in: f64, x_in: f64) -> f64 {
+    if x_in == 0.0 {
+        return 0.0
+    }
+    if x_in == 1.0 {
+        return 1.0
+    }
+
+    let a: f64 = a_in
+    let b: f64 = b_in
+    let x: f64 = x_in
+    let lnb: f64 = ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b)
+
+    let sae: i32 = -30i32
+    let fpu: f64 = 1e-30
+
+    let flip: bool = 0.5 < x
+    if flip {
+        let tmp: f64 = a
+        a = b
+        b = tmp
+        x = 1.0 - x
+    }
+
+    let p: f64 = (-(x * x).ln()).sqrt()
+    let q: f64 = p - (2.30753 + 0.27061 * p) / (1.0 + (0.99229 + 0.04481 * p) * p)
+
+    if 1.0 < a && 1.0 < b {
+        let r: f64 = (q * q - 3.0) / 6.0
+        let s: f64 = 1.0 / (2.0 * a - 1.0)
+        let t: f64 = 1.0 / (2.0 * b - 1.0)
+        let h: f64 = 2.0 / (s + t)
+        let w: f64 = q * (h + r).sqrt() / h - (t - s) * (r + 5.0 / 6.0 - 2.0 / (3.0 * h))
+        p = a / (a + b * (2.0 * w).exp())
+    } else {
+        let t0: f64 = 1.0 / (9.0 * b)
+        let t: f64 = 2.0 * b * (1.0 - t0 + q * t0.sqrt()).pow(3.0)
+        if t <= 0.0 {
+            p = 1.0 - ((((1.0 - x) * b).ln() + lnb) / b).exp()
+        } else {
+            let t2: f64 = 2.0 * (2.0 * a + b - 1.0) / t
+            if t2 <= 1.0 {
+                p = (((x * a).ln() + lnb) / a).exp()
+            } else {
+                p = 1.0 - 2.0 / (t2 + 1.0)
+            }
+        }
+    }
+
+    p = p.clamp(0.0001, 0.9999)
+
+    let e_f: f64 = -5.0 / a / a - 1.0 / x.pow(0.2) - 13.0
+    let e: i32 = e_f.to_i32()
+    let acu: f64 = if e > sae { powi_f64(10.0, e) } else { fpu }
+
+    let pnext: f64 = p
+    let qprev: f64 = 0.0
+    let sq: f64 = 1.0
+    let prev: f64 = 1.0
+
+    let outer_iter: u64 = 0u64
+    let done: bool = false
+    while !done && outer_iter < 1000u64 {
+        q = beta_reg_unchecked(a, b, p)
+        q = (q - x) * (lnb + (1.0 - a) * p.ln() + (1.0 - b) * (1.0 - p).ln()).exp()
+
+        if q * qprev <= 0.0 {
+            prev = if sq > fpu { sq } else { fpu }
+        }
+
+        let g: f64 = 1.0
+        let mid_iter: u64 = 0u64
+        while mid_iter < 200u64 {
+            let inner_iter: u64 = 0u64
+            while inner_iter < 200u64 {
+                let adj: f64 = g * q
+                sq = adj * adj
+                if sq < prev {
+                    pnext = p - adj
+                    if pnext >= 0.0 && pnext <= 1.0 {
+                        break
+                    }
+                }
+                g = g / 3.0
+                inner_iter += 1u64
+            }
+
+            if prev <= acu || q * q <= acu {
+                p = pnext
+                done = true
+                break
+            }
+
+            if pnext != 0.0 && pnext != 1.0 {
+                break
+            }
+
+            g = g / 3.0
+            mid_iter += 1u64
+        }
+
+        if done || pnext == p {
+            break
+        }
+
+        p = pnext
+        qprev = q
+        outer_iter += 1u64
+    }
+
+    if flip { 1.0 - p } else { p }
+}
+
+/// Computes the checked inverse regularized incomplete beta function `I^{-1}_x(a, b)`.
+pub fn checked_inv_beta_reg(a: f64, b: f64, x: f64) -> f64 fails { BetaFuncError } {
+    if a.is_nan() || a <= 0.0 {
+        fail .ANotGreaterThanZero
+    }
+    if b.is_nan() || b <= 0.0 {
+        fail .BNotGreaterThanZero
+    }
+    if x.is_nan() || x < 0.0 || x > 1.0 {
+        fail .XOutOfRange
+    }
+    inv_beta_reg_unchecked(a, b, x)
+}
+
+/// Computes the inverse regularized incomplete beta function `I^{-1}_x(a, b)`.
+/// Returns `NaN` on out-of-domain inputs.
+pub fn inv_beta_reg(a: f64, b: f64, x: f64) -> f64 {
+    checked_inv_beta_reg(a, b, x) ?? std.f64.NAN
+}

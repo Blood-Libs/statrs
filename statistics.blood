@@ -1,0 +1,1114 @@
+/// Descriptive statistics, single-pass online moments, vector norms,
+/// correlation, and order statistics (quantiles, percentiles, medians, ranks)
+/// matching `statrs 0.19.1` with zero-allocation hot paths.
+namespace statrs
+
+/// Errors returned by paired or scratch-buffer statistics functions.
+@derive(Copy, std.Eq, std.Show)
+pub enum StatsError {
+    /// Two input slices (or input and scratch buffer) have different lengths.
+    LengthMismatch,
+}
+
+/// Strategy for assigning ranks to tied values in `ranks` / `ranks_into`.
+@derive(Copy, std.Eq, std.Show)
+pub enum RankTieBreaker {
+    /// Tied values receive the mean of the 1-based ranks they span.
+    Average,
+    /// Tied values receive the lowest 1-based rank in the tie group.
+    Min,
+    /// Tied values receive the highest 1-based rank in the tie group.
+    Max,
+    /// Tied values receive distinct 1-based ranks in original input order.
+    First,
+}
+
+// ---------------------------------------------------------------------------
+// Single-pass descriptive statistics (zero heap allocations)
+// ---------------------------------------------------------------------------
+
+/// Minimum value in `xs`, or `NaN` if `xs` is empty or contains `NaN`.
+pub fn min(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let acc: f64 = xs[0u64]
+    let i: u64 = 1u64
+    while i < n {
+        let x: f64 = xs[i]
+        if x < acc || x.is_nan() {
+            acc = x
+        }
+        i += 1u64
+    }
+    acc
+}
+
+/// Maximum value in `xs`, or `NaN` if `xs` is empty or contains `NaN`.
+pub fn max(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let acc: f64 = xs[0u64]
+    let i: u64 = 1u64
+    while i < n {
+        let x: f64 = xs[i]
+        if x > acc || x.is_nan() {
+            acc = x
+        }
+        i += 1u64
+    }
+    acc
+}
+
+/// Minimum absolute value in `xs`, or `NaN` if `xs` is empty or contains `NaN`.
+pub fn abs_min(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let acc: f64 = xs[0u64].abs()
+    let i: u64 = 1u64
+    while i < n {
+        let x: f64 = xs[i].abs()
+        if x < acc || x.is_nan() {
+            acc = x
+        }
+        i += 1u64
+    }
+    acc
+}
+
+/// Maximum absolute value in `xs`, or `NaN` if `xs` is empty or contains `NaN`.
+pub fn abs_max(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let acc: f64 = xs[0u64].abs()
+    let i: u64 = 1u64
+    while i < n {
+        let x: f64 = xs[i].abs()
+        if x > acc || x.is_nan() {
+            acc = x
+        }
+        i += 1u64
+    }
+    acc
+}
+
+/// Sample arithmetic mean via Welford's single-pass update, or `NaN` if empty.
+pub fn mean(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let m: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let k: f64 = (i + 1u64).to_f64()
+        m += (xs[i] - m) / k
+        i += 1u64
+    }
+    m
+}
+
+/// Unbiased sample variance (denominator `n - 1`) via Welford's algorithm,
+/// or `NaN` if `xs.len < 2`.
+pub fn variance(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n < 2u64 {
+        return std.f64.NAN
+    }
+    let m: f64 = 0.0
+    let m2: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = xs[i]
+        let k: f64 = (i + 1u64).to_f64()
+        let delta: f64 = x - m
+        let new_m: f64 = m + delta / k
+        m2 += delta * (x - new_m)
+        m = new_m
+        i += 1u64
+    }
+    m2 / (n - 1u64).to_f64()
+}
+
+/// Sample standard deviation (`sqrt(variance(xs))`), or `NaN` if `xs.len < 2`.
+@inline
+pub fn std_dev(xs: [f64]) -> f64 {
+    variance(xs).sqrt()
+}
+
+/// Population variance (denominator `n`) via Welford's algorithm,
+/// or `NaN` if `xs` is empty.
+pub fn population_variance(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let m: f64 = 0.0
+    let m2: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = xs[i]
+        let k: f64 = (i + 1u64).to_f64()
+        let delta: f64 = x - m
+        let new_m: f64 = m + delta / k
+        m2 += delta * (x - new_m)
+        m = new_m
+        i += 1u64
+    }
+    m2 / n.to_f64()
+}
+
+/// Population standard deviation (`sqrt(population_variance(xs))`),
+/// or `NaN` if `xs` is empty.
+@inline
+pub fn population_std_dev(xs: [f64]) -> f64 {
+    population_variance(xs).sqrt()
+}
+
+/// Geometric mean `exp(mean(ln(x_i)))`, or `NaN` if empty or any entry is negative/NaN.
+pub fn geometric_mean(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let sum: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        sum += xs[i].ln()
+        i += 1u64
+    }
+    (sum / n.to_f64()).exp()
+}
+
+/// Harmonic mean `n / sum(1 / x_i)`, or `NaN` if empty or any entry is `< 0.0`.
+pub fn harmonic_mean(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let sum: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = xs[i]
+        if x < 0.0 {
+            return std.f64.NAN
+        }
+        sum += 1.0 / x
+        i += 1u64
+    }
+    n.to_f64() / sum
+}
+
+/// Quadratic mean (root mean square), or `NaN` if `xs` is empty.
+pub fn quadratic_mean(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let m: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = xs[i]
+        let k: f64 = (i + 1u64).to_f64()
+        m += (x * x - m) / k
+        i += 1u64
+    }
+    m.sqrt()
+}
+
+/// Single-pass central moment accumulator using Welford / Pebay (2008)
+/// updates up to order 4 (mean, variance, skewness, excess kurtosis).
+@derive(Copy, std.Show)
+pub struct OnlineMoments {
+    priv n: u64,
+    priv m1: f64,
+    priv m2: f64,
+    priv m3: f64,
+    priv m4: f64,
+}
+
+/// Creates an empty `OnlineMoments` accumulator.
+pub fn OnlineMoments.new() -> OnlineMoments {
+    OnlineMoments {
+        n: 0u64,
+        m1: 0.0,
+        m2: 0.0,
+        m3: 0.0,
+        m4: 0.0,
+    }
+}
+
+/// Returns the number of pushed observations.
+@inline
+pub fn OnlineMoments.count(s: OnlineMoments) -> u64 {
+    s.n
+}
+
+/// Pushes one observation into `s` in place.
+pub fn OnlineMoments.push_mut(mut s: OnlineMoments, x: f64) {
+    let n1: f64 = s.n.to_f64()
+    s.n += 1u64
+    let nf: f64 = s.n.to_f64()
+    let delta: f64 = x - s.m1
+    let delta_n: f64 = delta / nf
+    let delta_n2: f64 = delta_n * delta_n
+    let term1: f64 = delta * delta_n * n1
+    let old_m2: f64 = s.m2
+    let old_m3: f64 = s.m3
+    let new_mean: f64 = s.m1 + delta_n
+    let delta2: f64 = x - new_mean
+
+    s.m4 += term1 * delta_n2 * (nf * nf - 3.0 * nf + 3.0)
+        + 6.0 * delta_n2 * old_m2
+        - 4.0 * delta_n * old_m3
+    s.m3 += delta * delta_n2 * n1 * (nf - 2.0) - 3.0 * delta_n * old_m2
+    s.m2 += delta * delta2
+    s.m1 = new_mean
+}
+
+/// Functional fold step returning an updated `OnlineMoments` value.
+@inline
+pub fn OnlineMoments.push(s: OnlineMoments, x: f64) -> OnlineMoments {
+    let out: OnlineMoments = s
+    out.push_mut(x)
+    out
+}
+
+/// Returns the accumulated mean, or `None` if no observations have been pushed.
+@inline
+pub fn OnlineMoments.mean(s: OnlineMoments) -> Option<f64> {
+    if s.n == 0u64 { .None } else { .Some(s.m1) }
+}
+
+/// Returns the unbiased sample variance (`n - 1` denominator), or `None` if `count < 2`.
+@inline
+pub fn OnlineMoments.variance(s: OnlineMoments) -> Option<f64> {
+    if s.n < 2u64 { .None } else { .Some(s.m2 / (s.n - 1u64).to_f64()) }
+}
+
+/// Returns the sample standard deviation, or `None` if `count < 2`.
+@inline
+pub fn OnlineMoments.std_dev(s: OnlineMoments) -> Option<f64> {
+    match s.variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+/// Returns the population variance (`n` denominator), or `None` if empty.
+@inline
+pub fn OnlineMoments.population_variance(s: OnlineMoments) -> Option<f64> {
+    if s.n == 0u64 { .None } else { .Some(s.m2 / s.n.to_f64()) }
+}
+
+/// Returns the population standard deviation, or `None` if empty.
+@inline
+pub fn OnlineMoments.population_std_dev(s: OnlineMoments) -> Option<f64> {
+    match s.population_variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+/// Returns the moment coefficient of skewness `(M3 / n) / (M2 / n)^(3/2)`,
+/// matching `statrs::statistics::OnlineMoments<3>::skewness`.
+pub fn OnlineMoments.skewness(s: OnlineMoments) -> Option<f64> {
+    if s.n < 2u64 {
+        return .None
+    }
+    let nf: f64 = s.n.to_f64()
+    let m2_mean: f64 = s.m2 / nf
+    let m3_mean: f64 = s.m3 / nf
+    let denom: f64 = m2_mean.pow(1.5)
+    if denom == 0.0 {
+        .Some(0.0)
+    } else {
+        .Some(m3_mean / denom)
+    }
+}
+
+/// Returns the excess kurtosis `(M4 / n) / (M2 / n)^2 - 3.0`,
+/// or `None` if `count < 2` (and `Some(0.0)` for constant data).
+pub fn OnlineMoments.kurtosis(s: OnlineMoments) -> Option<f64> {
+    if s.n < 2u64 {
+        return .None
+    }
+    let nf: f64 = s.n.to_f64()
+    let m2_mean: f64 = s.m2 / nf
+    let m4_mean: f64 = s.m4 / nf
+    let denom: f64 = m2_mean * m2_mean
+    if denom == 0.0 {
+        .Some(0.0)
+    } else {
+        .Some(m4_mean / denom - 3.0)
+    }
+}
+
+/// Population moment skewness `(M3 / n) / (M2 / n)^(3/2)` via single-pass
+/// Pebay updates, or `NaN` if `xs.len < 2`.
+pub fn skewness(xs: [f64]) -> f64 {
+    let acc: OnlineMoments = OnlineMoments.new()
+    let n: u64 = xs.len
+    let i: u64 = 0u64
+    while i < n {
+        acc.push_mut(xs[i])
+        i += 1u64
+    }
+    match acc.skewness() {
+        .Some(v) => v,
+        .None => std.f64.NAN,
+    }
+}
+
+/// Population excess kurtosis `(M4 / n) / (M2 / n)^2 - 3.0` via single-pass
+/// Pebay updates, or `NaN` if `xs.len < 2`.
+pub fn kurtosis(xs: [f64]) -> f64 {
+    let acc: OnlineMoments = OnlineMoments.new()
+    let n: u64 = xs.len
+    let i: u64 = 0u64
+    while i < n {
+        acc.push_mut(xs[i])
+        i += 1u64
+    }
+    match acc.kurtosis() {
+        .Some(v) => v,
+        .None => std.f64.NAN,
+    }
+}
+
+/// Checked unbiased sample covariance (`n - 1` denominator) of equal-length slices.
+pub fn checked_covariance(xs: [f64], ys: [f64]) -> f64 fails { StatsError } {
+    if xs.len != ys.len {
+        fail .LengthMismatch
+    }
+    let n: u64 = xs.len
+    if n < 2u64 {
+        return std.f64.NAN
+    }
+    let mean1: f64 = 0.0
+    let mean2: f64 = 0.0
+    let comoment: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = xs[i]
+        let y: f64 = ys[i]
+        let old_mean2: f64 = mean2
+        let k: f64 = (i + 1u64).to_f64()
+        mean1 += (x - mean1) / k
+        mean2 += (y - mean2) / k
+        comoment += (x - mean1) * (y - old_mean2)
+        i += 1u64
+    }
+    comoment / (n - 1u64).to_f64()
+}
+
+/// Unbiased sample covariance, returning `NaN` if lengths differ or `len < 2`.
+@inline
+pub fn covariance(xs: [f64], ys: [f64]) -> f64 {
+    checked_covariance(xs, ys) ?? std.f64.NAN
+}
+
+/// Checked population covariance (`n` denominator) of equal-length slices.
+pub fn checked_population_covariance(xs: [f64], ys: [f64]) -> f64 fails { StatsError } {
+    if xs.len != ys.len {
+        fail .LengthMismatch
+    }
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let mean1: f64 = 0.0
+    let mean2: f64 = 0.0
+    let comoment: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = xs[i]
+        let y: f64 = ys[i]
+        let old_mean2: f64 = mean2
+        let k: f64 = (i + 1u64).to_f64()
+        mean1 += (x - mean1) / k
+        mean2 += (y - mean2) / k
+        comoment += (x - mean1) * (y - old_mean2)
+        i += 1u64
+    }
+    comoment / n.to_f64()
+}
+
+/// Population covariance, returning `NaN` if lengths differ or slices are empty.
+@inline
+pub fn population_covariance(xs: [f64], ys: [f64]) -> f64 {
+    checked_population_covariance(xs, ys) ?? std.f64.NAN
+}
+
+/// Checked Pearson product-moment correlation coefficient in `[-1, 1]`.
+/// Returns `NaN` if `xs.len < 2`, if either series has zero variance, or if any
+/// input is `NaN`.
+pub fn checked_pearson_correlation(xs: [f64], ys: [f64]) -> f64 fails { StatsError } {
+    if xs.len != ys.len {
+        fail .LengthMismatch
+    }
+    let n: u64 = xs.len
+    if n < 2u64 {
+        return std.f64.NAN
+    }
+    let mean1: f64 = 0.0
+    let mean2: f64 = 0.0
+    let m2x: f64 = 0.0
+    let m2y: f64 = 0.0
+    let comoment: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = xs[i]
+        let y: f64 = ys[i]
+        let dx: f64 = x - mean1
+        let dy: f64 = y - mean2
+        let k: f64 = (i + 1u64).to_f64()
+        let new_mean1: f64 = mean1 + dx / k
+        let new_mean2: f64 = mean2 + dy / k
+        m2x += dx * (x - new_mean1)
+        m2y += dy * (y - new_mean2)
+        comoment += (x - new_mean1) * dy
+        mean1 = new_mean1
+        mean2 = new_mean2
+        i += 1u64
+    }
+    if comoment.is_nan() || m2x.is_nan() || m2y.is_nan() {
+        return std.f64.NAN
+    }
+    if m2x <= 0.0 || m2y <= 0.0 {
+        return std.f64.NAN
+    }
+    let denom: f64 = m2x.sqrt() * m2y.sqrt()
+    let r: f64 = comoment / denom
+    if r.is_nan() {
+        std.f64.NAN
+    } else if r > 1.0 {
+        1.0
+    } else if r < -1.0 {
+        -1.0
+    } else {
+        r
+    }
+}
+
+/// Pearson correlation coefficient in `[-1, 1]`, or `NaN` on mismatch / degenerate input.
+@inline
+pub fn pearson_correlation(xs: [f64], ys: [f64]) -> f64 {
+    checked_pearson_correlation(xs, ys) ?? std.f64.NAN
+}
+
+/// L1 (Manhattan) norm `sum(|x_i|)`; returns `0.0` for an empty slice.
+pub fn l1_norm(xs: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    let n: u64 = xs.len
+    let i: u64 = 0u64
+    while i < n {
+        sum += xs[i].abs()
+        i += 1u64
+    }
+    sum
+}
+
+/// Overflow- and underflow-safe L2 (Euclidean) norm `sqrt(sum(x_i^2))` using
+/// Hammarling's single-pass scaling; returns `0.0` for an empty slice.
+pub fn l2_norm(xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return 0.0
+    }
+    let scale: f64 = 0.0
+    let ssq: f64 = 1.0
+    let has_nan: bool = false
+    let has_inf: bool = false
+    let i: u64 = 0u64
+    while i < n {
+        let a: f64 = xs[i].abs()
+        if a.is_nan() {
+            has_nan = true
+        } else if a.is_infinite() {
+            has_inf = true
+        } else if a > 0.0 {
+            if scale < a {
+                let r: f64 = scale / a
+                ssq = 1.0 + ssq * r * r
+                scale = a
+            } else {
+                let r: f64 = a / scale
+                ssq += r * r
+            }
+        }
+        i += 1u64
+    }
+    if has_nan {
+        std.f64.NAN
+    } else if has_inf {
+        std.f64.INFINITY
+    } else {
+        scale * ssq.sqrt()
+    }
+}
+
+/// L-infinity (Chebyshev) norm `max(|x_i|)`; returns `0.0` for an empty slice.
+pub fn linf_norm(xs: [f64]) -> f64 {
+    if xs.len == 0u64 {
+        0.0
+    } else {
+        abs_max(xs)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-allocation in-place selection & order statistics (total_cmp ordering)
+// ---------------------------------------------------------------------------
+
+priv fn swap_f64(mut xs: [f64], i: u64, j: u64) {
+    let tmp: f64 = xs[i]
+    xs[i] = xs[j]
+    xs[j] = tmp
+}
+
+priv fn insertion_sort_total(mut xs: [f64], lo: u64, hi: u64) {
+    let i: u64 = lo + 1u64
+    while i <= hi {
+        let val: f64 = xs[i]
+        let key: i64 = f64_total_key(val)
+        let j: u64 = i
+        while j > lo && f64_total_key(xs[j - 1u64]) > key {
+            xs[j] = xs[j - 1u64]
+            j -= 1u64
+        }
+        xs[j] = val
+        i += 1u64
+    }
+}
+
+priv fn sift_down_f64(mut xs: [f64], base: u64, start: u64, count: u64) {
+    let root: u64 = start
+    loop {
+        let left: u64 = 2u64 * root + 1u64
+        if left >= count {
+            break
+        }
+        let largest: u64 = root
+        if f64_total_key(xs[base + left]) > f64_total_key(xs[base + largest]) {
+            largest = left
+        }
+        let right: u64 = left + 1u64
+        if right < count && f64_total_key(xs[base + right]) > f64_total_key(xs[base + largest]) {
+            largest = right
+        }
+        if largest == root {
+            break
+        }
+        swap_f64(mut xs, base + root, base + largest)
+        root = largest
+    }
+}
+
+priv fn heapsort_total(mut xs: [f64], lo: u64, hi: u64) {
+    if hi <= lo {
+        return
+    }
+    let count: u64 = hi - lo + 1u64
+    let start: u64 = count / 2u64
+    while start > 0u64 {
+        start -= 1u64
+        sift_down_f64(mut xs, lo, start, count)
+    }
+    let end: u64 = count - 1u64
+    while end > 0u64 {
+        swap_f64(mut xs, lo, lo + end)
+        sift_down_f64(mut xs, lo, 0u64, end)
+        end -= 1u64
+    }
+}
+
+priv fn log2_floor_u64(n: u64) -> u64 {
+    let v: u64 = n
+    let r: u64 = 0u64
+    while v > 1u64 {
+        v >>= 1u64
+        r += 1u64
+    }
+    r
+}
+
+/// Zero-allocation in-place introselect under `f64_total_key` (matching Rust
+/// `f64::total_cmp`), with ascending/descending fast paths, 3-way Dutch
+/// National Flag partitioning, and heapsort fallback on adversarial inputs.
+priv fn select_in_place(mut xs: [f64], rank: u64) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    if rank == 0u64 {
+        return min(xs)
+    }
+    if rank > n - 1u64 {
+        return max(xs)
+    }
+
+    let asc: bool = true
+    let i: u64 = 1u64
+    while i < n {
+        if f64_total_key(xs[i - 1u64]) > f64_total_key(xs[i]) {
+            asc = false
+            break
+        }
+        i += 1u64
+    }
+    if asc {
+        return xs[rank]
+    }
+
+    let desc: bool = true
+    let j: u64 = 1u64
+    while j < n {
+        if f64_total_key(xs[j - 1u64]) < f64_total_key(xs[j]) {
+            desc = false
+            break
+        }
+        j += 1u64
+    }
+    if desc {
+        return xs[n - 1u64 - rank]
+    }
+
+    let lo: u64 = 0u64
+    let hi: u64 = n - 1u64
+    let depth: u64 = 2u64 * log2_floor_u64(n) + 2u64
+
+    while hi > lo {
+        if hi - lo <= 16u64 {
+            insertion_sort_total(mut xs, lo, hi)
+            return xs[rank]
+        }
+        if depth == 0u64 {
+            heapsort_total(mut xs, lo, hi)
+            return xs[rank]
+        }
+        depth -= 1u64
+
+        // Median-of-3 pivot selection.
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if f64_total_key(xs[mid]) < f64_total_key(xs[lo]) {
+            swap_f64(mut xs, lo, mid)
+        }
+        if f64_total_key(xs[hi]) < f64_total_key(xs[lo]) {
+            swap_f64(mut xs, lo, hi)
+        }
+        if f64_total_key(xs[hi]) < f64_total_key(xs[mid]) {
+            swap_f64(mut xs, mid, hi)
+        }
+        let pv_key: i64 = f64_total_key(xs[mid])
+
+        // 3-way partition: [lo..lt) < pv, [lt..=gt] == pv, (gt..=hi] > pv.
+        let lt: u64 = lo
+        let cur: u64 = lo
+        let gt: u64 = hi
+        while cur <= gt {
+            let ck: i64 = f64_total_key(xs[cur])
+            if ck < pv_key {
+                swap_f64(mut xs, lt, cur)
+                lt += 1u64
+                cur += 1u64
+            } else if ck > pv_key {
+                swap_f64(mut xs, cur, gt)
+                if gt == 0u64 {
+                    break
+                }
+                gt -= 1u64
+            } else {
+                cur += 1u64
+            }
+        }
+
+        if rank < lt {
+            hi = lt - 1u64
+        } else if rank > gt {
+            lo = gt + 1u64
+        } else {
+            return xs[rank]
+        }
+    }
+    xs[rank]
+}
+
+/// Returns the 1-based `order`-th order statistic (`1..=xs.len`) in place,
+/// permuting `xs` without allocating. Returns `NaN` if empty or out of range.
+pub fn order_statistic_in_place(mut xs: [f64], order: u64) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 || order < 1u64 || order > n {
+        std.f64.NAN
+    } else if order == 1u64 {
+        min(xs)
+    } else if order == n {
+        max(xs)
+    } else {
+        select_in_place(mut xs, order - 1u64)
+    }
+}
+
+/// Returns the median in place without allocating, or `NaN` if `xs` is empty.
+pub fn median_in_place(mut xs: [f64]) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 {
+        return std.f64.NAN
+    }
+    let k: u64 = n / 2u64
+    if (n & 1u64) == 1u64 {
+        select_in_place(mut xs, k)
+    } else {
+        let lo_val: f64 = select_in_place(mut xs, k - 1u64)
+        let hi_val: f64 = select_in_place(mut xs, k)
+        (lo_val + hi_val) / 2.0
+    }
+}
+
+/// Estimates the `tau`-th quantile (`0.0 <= tau <= 1.0`) in place using
+/// Hyndman-Fan type 8 (`h = (n + 1/3) * tau + 1/3`), matching `statrs 0.19.1`.
+/// Returns `NaN` if `xs` is empty or `tau` is outside `[0, 1]`.
+pub fn quantile_in_place(mut xs: [f64], tau: f64) -> f64 {
+    let n: u64 = xs.len
+    if n == 0u64 || tau.is_nan() || tau < 0.0 || tau > 1.0 {
+        return std.f64.NAN
+    }
+    let h: f64 = (n.to_f64() + 1.0 / 3.0) * tau + 1.0 / 3.0
+    let hf: i64 = h.to_i64()
+
+    if hf <= 0i64 || tau == 0.0 {
+        return min(xs)
+    }
+    if hf >= n.to_i64() || tau == 1.0 {
+        return max(xs)
+    }
+    let idx: u64 = hf.to_u64()
+    let a: f64 = select_in_place(mut xs, idx - 1u64)
+    let b: f64 = select_in_place(mut xs, idx)
+    a + (h - hf.to_f64()) * (b - a)
+}
+
+/// Estimates the `p`-th percentile (`0..=100`) in place without allocating.
+@inline
+pub fn percentile_in_place(mut xs: [f64], p: u64) -> f64 {
+    if p > 100u64 {
+        std.f64.NAN
+    } else {
+        quantile_in_place(mut xs, p.to_f64() / 100.0)
+    }
+}
+
+/// First quartile (`tau = 0.25`) in place without allocating.
+@inline
+pub fn lower_quartile_in_place(mut xs: [f64]) -> f64 {
+    quantile_in_place(mut xs, 0.25)
+}
+
+/// Third quartile (`tau = 0.75`) in place without allocating.
+@inline
+pub fn upper_quartile_in_place(mut xs: [f64]) -> f64 {
+    quantile_in_place(mut xs, 0.75)
+}
+
+/// Interquartile range (`Q3 - Q1`) in place without allocating.
+@inline
+pub fn interquartile_range_in_place(mut xs: [f64]) -> f64 {
+    let q3: f64 = upper_quartile_in_place(mut xs)
+    let q1: f64 = lower_quartile_in_place(mut xs)
+    q3 - q1
+}
+
+/// Zero-allocation quantile computation copying `src` into a caller-supplied
+/// reusable `scratch` buffer of equal length.
+pub fn quantile_into(src: [f64], mut scratch: [f64], tau: f64) -> f64 fails { StatsError } {
+    if src.len != scratch.len {
+        fail .LengthMismatch
+    }
+    let n: u64 = src.len
+    let i: u64 = 0u64
+    while i < n {
+        scratch[i] = src[i]
+        i += 1u64
+    }
+    quantile_in_place(mut scratch, tau)
+}
+
+/// Zero-allocation median computation using a caller-supplied `scratch` buffer.
+pub fn median_into(src: [f64], mut scratch: [f64]) -> f64 fails { StatsError } {
+    if src.len != scratch.len {
+        fail .LengthMismatch
+    }
+    let n: u64 = src.len
+    let i: u64 = 0u64
+    while i < n {
+        scratch[i] = src[i]
+        i += 1u64
+    }
+    median_in_place(mut scratch)
+}
+
+/// Zero-allocation interquartile range computation using a reusable `scratch` buffer.
+pub fn interquartile_range_into(src: [f64], mut scratch: [f64]) -> f64 fails { StatsError } {
+    if src.len != scratch.len {
+        fail .LengthMismatch
+    }
+    let n: u64 = src.len
+    let i: u64 = 0u64
+    while i < n {
+        scratch[i] = src[i]
+        i += 1u64
+    }
+    interquartile_range_in_place(mut scratch)
+}
+
+// ---------------------------------------------------------------------------
+// Zero-allocation rank computation (stable tie ordering)
+// ---------------------------------------------------------------------------
+
+priv fn rank_key(x: f64) -> i64 {
+    // Normalize -0.0 to +0.0 so -0.0 and +0.0 tie identically to IEEE-754 ==.
+    let v: f64 = if x == 0.0 { 0.0 } else { x }
+    f64_total_key(v)
+}
+
+priv fn rank_index_gt(src: [f64], a: u64, b: u64) -> bool {
+    let ka: i64 = rank_key(src[a])
+    let kb: i64 = rank_key(src[b])
+    if ka != kb {
+        ka > kb
+    } else {
+        a > b
+    }
+}
+
+priv fn sift_down_idx(src: [f64], mut idx: [u64], start: u64, count: u64) {
+    let root: u64 = start
+    loop {
+        let left: u64 = 2u64 * root + 1u64
+        if left >= count {
+            break
+        }
+        let largest: u64 = root
+        if rank_index_gt(src, idx[left], idx[largest]) {
+            largest = left
+        }
+        let right: u64 = left + 1u64
+        if right < count && rank_index_gt(src, idx[right], idx[largest]) {
+            largest = right
+        }
+        if largest == root {
+            break
+        }
+        let tmp: u64 = idx[root]
+        idx[root] = idx[largest]
+        idx[largest] = tmp
+        root = largest
+    }
+}
+
+priv fn apply_rank_ties(
+    mut out_ranks: [f64],
+    idx: [u64],
+    a: u64,
+    b: u64,
+    tie_breaker: RankTieBreaker,
+) {
+    let rank: f64 = match tie_breaker {
+        .Average => b.to_f64() / 2.0 + a.to_f64() / 2.0 + 0.5,
+        .Min => (a + 1u64).to_f64(),
+        .Max => b.to_f64(),
+        .First => (a + 1u64).to_f64(),
+    }
+    let k: u64 = a
+    while k < b {
+        out_ranks[idx[k]] = rank
+        k += 1u64
+    }
+}
+
+/// Computes 1-based ranks of `src` into `out_ranks` using caller-provided
+/// `idx_scratch` with zero heap allocations. Preserves input order on ties
+/// for `RankTieBreaker.First` and handles `NaN` without trapping.
+pub fn ranks_into(
+    src: [f64],
+    mut idx_scratch: [u64],
+    mut out_ranks: [f64],
+    tie_breaker: RankTieBreaker,
+) fails { StatsError } {
+    let n: u64 = src.len
+    if idx_scratch.len != n || out_ranks.len != n {
+        fail .LengthMismatch
+    }
+    if n == 0u64 {
+        return
+    }
+    let i: u64 = 0u64
+    while i < n {
+        idx_scratch[i] = i
+        i += 1u64
+    }
+    // Heapsort idx_scratch by (rank_key(src[idx]), idx) for O(n log n) stable order.
+    let start: u64 = n / 2u64
+    while start > 0u64 {
+        start -= 1u64
+        sift_down_idx(src, mut idx_scratch, start, n)
+    }
+    let end: u64 = n - 1u64
+    while end > 0u64 {
+        let tmp: u64 = idx_scratch[0u64]
+        idx_scratch[0u64] = idx_scratch[end]
+        idx_scratch[end] = tmp
+        sift_down_idx(src, mut idx_scratch, 0u64, end)
+        end -= 1u64
+    }
+
+    match tie_breaker {
+        .First => {
+            let k: u64 = 0u64
+            while k < n {
+                out_ranks[idx_scratch[k]] = (k + 1u64).to_f64()
+                k += 1u64
+            }
+        }
+        _ => {
+            let prev: u64 = 0u64
+            let prev_idx: u64 = idx_scratch[0u64]
+            let prev_elt: f64 = src[prev_idx]
+            let k: u64 = 1u64
+            while k < n {
+                let cur_idx: u64 = idx_scratch[k]
+                let cur_elt: f64 = src[cur_idx]
+                let tied: bool = ((cur_elt - prev_elt).abs() <= 0.0)
+                    || (cur_elt.is_nan() && prev_elt.is_nan())
+                if !tied {
+                    if k == prev + 1u64 {
+                        out_ranks[prev_idx] = k.to_f64()
+                    } else {
+                        apply_rank_ties(mut out_ranks, idx_scratch, prev, k, tie_breaker)
+                    }
+                    prev = k
+                    prev_idx = cur_idx
+                    prev_elt = cur_elt
+                }
+                k += 1u64
+            }
+            if n == prev + 1u64 {
+                out_ranks[prev_idx] = n.to_f64()
+            } else {
+                apply_rank_ties(mut out_ranks, idx_scratch, prev, n, tie_breaker)
+            }
+        }
+    }
+}
+
+/// Evaluates the 1-based rank of each entry in `xs`, allocating the output vector.
+pub fn ranks(xs: [f64], tie_breaker: RankTieBreaker) -> Vec<f64> {
+    let n: u64 = xs.len
+    let idx_v: Vec<u64> = Vec.filled<u64>(n, 0u64)
+    let out_v: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let idx_s: [u64] = idx_v.slice_mut(0u64, n)
+    let out_s: [f64] = out_v.slice_mut(0u64, n)
+    let _ = ranks_into(xs, mut idx_s, mut out_s, tie_breaker) ?? ()
+    out_v
+}
+
+// ---------------------------------------------------------------------------
+// Owned `Data` container matching `statrs::statistics::Data`
+// ---------------------------------------------------------------------------
+
+/// Owned `f64` dataset providing descriptive and in-place order statistics,
+/// matching `statrs::statistics::Data<Vec<f64>>`.
+pub struct Data {
+    priv values: Vec<f64>,
+}
+
+/// Wraps an owned `Vec<f64>` as a `Data` container.
+pub fn Data.new(move values: Vec<f64>) -> Data {
+    Data { values }
+}
+
+/// Copies a slice into a new owned `Data` container.
+pub fn Data.from_slice(xs: [f64]) -> Data {
+    let n: u64 = xs.len
+    let v: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        v.push(xs[i])
+        i += 1u64
+    }
+    Data { values: move v }
+}
+
+@inline pub fn Data.len(d: Data) -> u64 { d.values.len() }
+@inline pub fn Data.is_empty(d: Data) -> bool { d.values.is_empty() }
+@inline pub fn Data.as_slice(d: Data) -> [f64] { d.values.view_of() }
+@inline pub fn Data.swap(mut d: Data, i: u64, j: u64) { d.values.swap(i, j) }
+@inline pub fn Data.into_vec(move d: Data) -> Vec<f64> { d.values }
+
+@inline pub fn Data.min(d: Data) -> f64 { min(d.values.view_of()) }
+@inline pub fn Data.max(d: Data) -> f64 { max(d.values.view_of()) }
+@inline pub fn Data.abs_min(d: Data) -> f64 { abs_min(d.values.view_of()) }
+@inline pub fn Data.abs_max(d: Data) -> f64 { abs_max(d.values.view_of()) }
+@inline pub fn Data.mean(d: Data) -> Option<f64> { .Some(mean(d.values.view_of())) }
+@inline pub fn Data.variance(d: Data) -> Option<f64> { .Some(variance(d.values.view_of())) }
+@inline pub fn Data.std_dev(d: Data) -> Option<f64> { .Some(std_dev(d.values.view_of())) }
+@inline pub fn Data.population_variance(d: Data) -> Option<f64> { .Some(population_variance(d.values.view_of())) }
+@inline pub fn Data.population_std_dev(d: Data) -> Option<f64> { .Some(population_std_dev(d.values.view_of())) }
+@inline pub fn Data.geometric_mean(d: Data) -> f64 { geometric_mean(d.values.view_of()) }
+@inline pub fn Data.harmonic_mean(d: Data) -> f64 { harmonic_mean(d.values.view_of()) }
+@inline pub fn Data.quadratic_mean(d: Data) -> f64 { quadratic_mean(d.values.view_of()) }
+@inline pub fn Data.skewness(d: Data) -> f64 { skewness(d.values.view_of()) }
+@inline pub fn Data.kurtosis(d: Data) -> f64 { kurtosis(d.values.view_of()) }
+
+pub fn Data.order_statistic(mut d: Data, order: u64) -> f64 {
+    let n: u64 = d.values.len()
+    let s: [f64] = d.values.slice_mut(0u64, n)
+    order_statistic_in_place(mut s, order)
+}
+
+pub fn Data.median(mut d: Data) -> f64 {
+    let n: u64 = d.values.len()
+    let s: [f64] = d.values.slice_mut(0u64, n)
+    median_in_place(mut s)
+}
+
+pub fn Data.quantile(mut d: Data, tau: f64) -> f64 {
+    let n: u64 = d.values.len()
+    let s: [f64] = d.values.slice_mut(0u64, n)
+    quantile_in_place(mut s, tau)
+}
+
+pub fn Data.percentile(mut d: Data, p: u64) -> f64 {
+    let n: u64 = d.values.len()
+    let s: [f64] = d.values.slice_mut(0u64, n)
+    percentile_in_place(mut s, p)
+}
+
+pub fn Data.lower_quartile(mut d: Data) -> f64 {
+    let n: u64 = d.values.len()
+    let s: [f64] = d.values.slice_mut(0u64, n)
+    lower_quartile_in_place(mut s)
+}
+
+pub fn Data.upper_quartile(mut d: Data) -> f64 {
+    let n: u64 = d.values.len()
+    let s: [f64] = d.values.slice_mut(0u64, n)
+    upper_quartile_in_place(mut s)
+}
+
+pub fn Data.interquartile_range(mut d: Data) -> f64 {
+    let n: u64 = d.values.len()
+    let s: [f64] = d.values.slice_mut(0u64, n)
+    interquartile_range_in_place(mut s)
+}
+
+pub fn Data.ranks(d: Data, tie_breaker: RankTieBreaker) -> Vec<f64> {
+    ranks(d.values.view_of(), tie_breaker)
+}

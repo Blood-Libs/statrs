@@ -1,0 +1,315 @@
+/// Reference accuracy and edge-case tests for all 12 continuous and 6 discrete
+/// probability distributions, ported from upstream `statrs 0.19.1`.
+namespace statrs
+
+priv fn d_abs(got: f64, want: f64, eps: f64) {
+    assert abs_diff_eq(got, want, eps)
+}
+
+priv fn d_rel(got: f64, want: f64, max_rel: f64) {
+    assert relative_eq(got, want, 1e-12, max_rel)
+}
+
+test "normal_distribution_parity" {
+    assert (try Normal.new(std.f64.NAN, 1.0)).is_err()
+    assert (try Normal.new(0.0, 0.0)).is_err()
+    assert (try Normal.new(0.0, -1.0)).is_err()
+    assert (try Normal.new(0.0, std.f64.NAN)).is_err()
+
+    let n: Normal = Normal.standard()
+    assert n.mean() == .Some(0.0)
+    assert n.variance() == .Some(1.0)
+    assert n.std_dev() == .Some(1.0)
+    assert n.skewness() == .Some(0.0)
+    assert n.median() == 0.0
+    assert n.mode() == .Some(0.0)
+    assert n.min() == std.f64.NEG_INFINITY
+    assert n.max() == std.f64.INFINITY
+    d_abs(n.entropy() ?? 0.0, LN_SQRT_2PIE, 1e-15)
+    d_abs(n.pdf(0.0), 0.39894228040143267794, 1e-15)
+    d_abs(n.pdf(1.0), 0.24197072451914334980, 1e-15)
+    d_abs(n.ln_pdf(0.0), -0.91893853320467274178, 1e-15)
+    d_abs(n.cdf(0.0), 0.5, 1e-15)
+    d_abs(n.cdf(1.9599639845400542), 0.975, 1e-14)
+    d_abs(n.sf(1.9599639845400542), 0.025, 1e-14)
+    d_abs(n.inverse_cdf(0.5), 0.0, 1e-15)
+    d_abs(n.inverse_cdf(0.975), 1.9599639845400542, 1e-14)
+    assert n.inverse_cdf(0.0) == std.f64.NEG_INFINITY
+    assert n.inverse_cdf(1.0) == std.f64.INFINITY
+    assert (try n.try_inverse_cdf(-0.1)).is_err()
+    assert (try n.try_inverse_cdf(1.1)).is_err()
+
+    let n2: Normal = Normal.new(10.0, 2.5)?
+    d_abs(n2.cdf(10.0), 0.5, 1e-15)
+    d_abs(n2.inverse_cdf(n2.cdf(13.7)), 13.7, 1e-13)
+    d_abs(n2.cdf(13.7) + n2.sf(13.7), 1.0, 1e-15)
+}
+
+test "students_t_distribution_parity" {
+    assert (try StudentsT.new(std.f64.NAN, 1.0, 1.0)).is_err()
+    assert (try StudentsT.new(0.0, 0.0, 1.0)).is_err()
+    assert (try StudentsT.new(0.0, -2.0, 1.0)).is_err()
+    assert (try StudentsT.new(0.0, 1.0, 0.0)).is_err()
+    assert (try StudentsT.new(0.0, 1.0, -1.0)).is_err()
+
+    let t1: StudentsT = StudentsT.new(0.0, 1.0, 1.0)?
+    assert t1.mean() == .None
+    assert t1.variance() == .None
+    assert t1.skewness() == .None
+    d_abs(t1.pdf(0.0), std.f64.INV_PI, 1e-14)
+    d_abs(t1.pdf(1.0), 0.15915494309189534, 1e-14)
+    d_abs(t1.ln_pdf(0.0), -1.1447298858494002, 1e-14)
+    d_abs(t1.cdf(0.0), 0.5, 1e-14)
+    d_abs(t1.sf(-1.0), 0.75, 1e-14)
+    d_abs(t1.sf(2.0), 0.14758361765043326, 1e-13)
+
+    let t2: StudentsT = StudentsT.new(0.0, 1.0, 2.0)?
+    assert t2.mean() == .Some(0.0)
+    assert t2.variance() == .None
+    d_abs(t2.pdf(0.0), 0.35355339059327376, 1e-14)
+    d_abs(t2.sf(1.0), 0.21132486540518712, 1e-13)
+    d_abs(t2.sf(2.0), 0.09175170953613698, 1e-13)
+
+    let t3: StudentsT = StudentsT.new(0.0, 1.0, 3.0)?
+    assert t3.mean() == .Some(0.0)
+    d_abs(t3.variance() ?? 0.0, 3.0, 1e-14)
+    d_abs(t3.entropy() ?? 0.0, 1.7734775718632907, 1e-13)
+
+    let t_inf: StudentsT = StudentsT.new(0.0, 1.0, std.f64.INFINITY)?
+    d_abs(t_inf.pdf(0.0), 0.3989422804014327, 1e-14)
+    d_abs(t_inf.sf(1.0), 0.15865525393145705, 1e-14)
+
+    // Wikipedia t-table checks
+    d_rel((StudentsT.new(0.0, 1.0, 1.0)?).inverse_cdf(0.95), 6.314, 0.001)
+    d_rel((StudentsT.new(0.0, 1.0, 5.0)?).inverse_cdf(0.975), 2.571, 0.001)
+    d_rel((StudentsT.new(0.0, 1.0, 10.0)?).inverse_cdf(0.995), 3.169, 0.001)
+    d_rel((StudentsT.new(0.0, 1.0, 15.0)?).inverse_cdf(0.99), 2.602, 0.001)
+    d_abs(t3.cdf(t3.inverse_cdf(0.85)), 0.85, 1e-12)
+    d_abs(t3.cdf(t3.inverse_cdf(0.15)), 0.15, 1e-12)
+}
+
+test "gamma_and_chi_squared_parity" {
+    assert (try Gamma.new(0.0, 1.0)).is_err()
+    assert (try Gamma.new(1.0, 0.0)).is_err()
+    assert (try Gamma.new(std.f64.INFINITY, std.f64.INFINITY)).is_err()
+
+    let g1: Gamma = Gamma.new(1.0, 0.1)?
+    d_abs(g1.mean() ?? 0.0, 10.0, 1e-14)
+    d_rel(g1.variance() ?? 0.0, 100.0, 1e-14)
+    d_abs(g1.entropy() ?? 0.0, 3.3025850929940456, 1e-13)
+    d_abs(g1.pdf(0.0), 0.1, 1e-15)
+    d_abs(g1.pdf(1.0), 0.09048374180359596, 1e-14)
+
+    let g10: Gamma = Gamma.new(10.0, 10.0)?
+    d_abs(g10.mode() ?? -1.0, 0.9, 1e-15)
+    d_abs(g10.entropy() ?? 0.0, 0.23346908548693396, 1e-13)
+    d_abs(g10.skewness() ?? 0.0, 0.6324555320336759, 1e-14)
+    d_abs(g10.pdf(1.0), 1.2511003572113330, 1e-13)
+    d_abs(g10.cdf(g10.inverse_cdf(0.75)), 0.75, 1e-12)
+
+    // Small shape Gamma inverse_cdf
+    let g_small: Gamma = Gamma.new(0.25, 2.0)?
+    assert g_small.mode() == .None
+    d_abs(g_small.cdf(g_small.inverse_cdf(0.5)), 0.5, 1e-12)
+
+    // ChiSquared density at zero (upstream test_density_at_zero)
+    let c05: ChiSquared = ChiSquared.new(0.5)?
+    assert c05.pdf(0.0) == std.f64.INFINITY
+    assert c05.ln_pdf(0.0) == std.f64.INFINITY
+    assert c05.mode() == .None
+    d_abs(c05.median(), 0.08573388203017833, 1e-15)
+
+    let c2: ChiSquared = ChiSquared.new(2.0)?
+    assert c2.pdf(0.0) == 0.5
+    d_abs(c2.ln_pdf(0.0), 0.5f64.ln(), 1e-15)
+    assert c2.mode() == .Some(0.0)
+
+    let c5: ChiSquared = ChiSquared.new(5.0)?
+    assert c5.pdf(0.0) == 0.0
+    assert c5.ln_pdf(0.0) == std.f64.NEG_INFINITY
+    assert c5.mode() == .Some(3.0)
+    d_abs(c5.cdf(c5.inverse_cdf(0.95)), 0.95, 1e-12)
+
+    // Regression: very large freedom ChiSquared(129757).inverse_cdf(0.995)
+    let c_big: ChiSquared = ChiSquared.new(129757.0)?
+    let q_big: f64 = c_big.inverse_cdf(0.995)
+    d_abs(c_big.cdf(q_big), 0.995, 1e-11)
+}
+
+test "beta_distribution_parity" {
+    assert (try Beta.new(0.0, 1.0)).is_err()
+    assert (try Beta.new(1.0, -1.0)).is_err()
+
+    let b91: Beta = Beta.new(9.0, 1.0)?
+    d_abs(b91.pdf(0.5), 0.03515625, 1e-14)
+    d_abs(b91.pdf(1.0), 9.0, 1e-13)
+    d_abs(b91.cdf(0.5), 0.001953125, 1e-14)
+    d_abs(b91.sf(0.5), 0.998046875, 1e-14)
+    d_abs(b91.inverse_cdf(b91.cdf(0.5)), 0.5, 1e-12)
+
+    // Regression #432: Beta::sf tiny-x precision
+    let b432a: Beta = Beta.new(0.05, 0.95)?
+    d_rel(b432a.sf(1e-16), 0.84216163834910015, 1e-12)
+    d_rel(b432a.sf(1e-30), 0.96850710651415303, 1e-12)
+    d_rel(b432a.sf(1e-100), 0.99999004107264756, 1e-12)
+
+    let b432b: Beta = Beta.new(0.05, 0.05)?
+    d_rel(b432b.sf(1e-20), 0.94980794691066360, 1e-12)
+    d_rel(b432b.sf(1e-100), 0.99999498079469107, 1e-12)
+
+    // Boundary densities
+    let b052: Beta = Beta.new(0.5, 2.0)?
+    assert b052.ln_pdf(0.0) == std.f64.INFINITY
+    let b23: Beta = Beta.new(2.0, 3.0)?
+    assert b23.ln_pdf(0.0) == std.f64.NEG_INFINITY
+    assert b23.ln_pdf(1.0) == std.f64.NEG_INFINITY
+    d_abs(b23.ln_pdf(1.0 - 1e-9), -38.961625081668686, 1e-11)
+}
+
+test "exp_weibull_lognormal_uniform_cauchy_laplace_fisher" {
+    // Exp
+    assert (try Exp.new(0.0)).is_err()
+    let e: Exp = Exp.new(2.5)?
+    d_abs(e.mean() ?? 0.0, 0.4, 1e-15)
+    d_abs(e.variance() ?? 0.0, 0.16, 1e-15)
+    d_abs(e.pdf(0.0), 2.5, 1e-15)
+    d_abs(e.cdf(1.0) + e.sf(1.0), 1.0, 1e-15)
+    d_abs(e.cdf(e.inverse_cdf(0.7)), 0.7, 1e-14)
+
+    // Weibull
+    assert (try Weibull.new(0.0, 1.0)).is_err()
+    assert (try Weibull.new(1.0, 0.0)).is_err()
+    let w: Weibull = Weibull.new(10.0, 10.0)?
+    d_abs(w.mean() ?? 0.0, 9.513507698668732, 1e-13)
+    d_abs(w.variance() ?? 0.0, 1.310045507346831, 1e-12)
+    d_abs(w.entropy() ?? 0.0, 1.5194940984113796, 1e-14)
+    d_abs(w.skewness() ?? 0.0, -0.6376371339031444, 1e-11)
+    d_abs(w.median(), 9.640122354677897, 1e-14)
+    d_abs(w.mode() ?? 0.0, 9.895192582062144, 1e-14)
+    d_abs(w.cdf(w.inverse_cdf(0.6)), 0.6, 1e-14)
+
+    // LogNormal
+    assert (try LogNormal.new(0.0, 0.0)).is_err()
+    let ln_d: LogNormal = LogNormal.new(-1.0, 1.5)?
+    d_abs(ln_d.mean() ?? 0.0, 1.1331484530668263, 1e-14)
+    d_abs(ln_d.variance() ?? 0.0, 10.898468544015732, 1e-13)
+    d_abs(ln_d.entropy() ?? 0.0, 0.8244036413128371, 1e-14)
+    d_abs(ln_d.skewness() ?? 0.0, 33.468046797321725, 1e-12)
+    d_abs(ln_d.mode() ?? 0.0, 0.03877420783172201, 1e-15)
+    d_abs(ln_d.cdf(ln_d.inverse_cdf(0.8)), 0.8, 1e-14)
+
+    // Uniform
+    assert (try Uniform.new(2.0, 1.0)).is_err()
+    assert (try Uniform.new(1.0, 1.0)).is_err()
+    let u: Uniform = Uniform.new(-2.0, 6.0)?
+    d_abs(u.mean() ?? 0.0, 2.0, 1e-15)
+    d_abs(u.variance() ?? 0.0, 64.0 / 12.0, 1e-14)
+    d_abs(u.pdf(0.0), 0.125, 1e-15)
+    assert u.pdf(-3.0) == 0.0
+    d_abs(u.cdf(2.0), 0.5, 1e-15)
+    d_abs(u.inverse_cdf(0.25), 0.0, 1e-15)
+
+    // Cauchy
+    assert (try Cauchy.new(0.0, 0.0)).is_err()
+    let ca: Cauchy = Cauchy.new(1.0, 2.0)?
+    assert ca.mean() == .None
+    assert ca.variance() == .None
+    d_abs(ca.median(), 1.0, 1e-15)
+    d_abs(ca.cdf(1.0), 0.5, 1e-15)
+    d_abs(ca.cdf(3.0), 0.75, 1e-15)
+    d_abs(ca.inverse_cdf(0.75), 3.0, 1e-14)
+
+    // Laplace
+    assert (try Laplace.new(0.0, -1.0)).is_err()
+    let lp: Laplace = Laplace.new(2.0, 3.0)?
+    d_abs(lp.mean() ?? 0.0, 2.0, 1e-15)
+    d_abs(lp.variance() ?? 0.0, 18.0, 1e-15)
+    d_abs(lp.cdf(2.0), 0.5, 1e-15)
+    d_abs(lp.cdf(lp.inverse_cdf(0.2)), 0.2, 1e-14)
+    d_abs(lp.cdf(lp.inverse_cdf(0.8)), 0.8, 1e-14)
+
+    // FisherSnedecor
+    assert (try FisherSnedecor.new(0.0, 5.0)).is_err()
+    assert (try FisherSnedecor.new(5.0, std.f64.INFINITY)).is_err()
+    let fdist: FisherSnedecor = FisherSnedecor.new(5.0, 10.0)?
+    d_abs(fdist.mean() ?? 0.0, 1.25, 1e-15)
+    d_abs(fdist.mode() ?? 0.0, 0.5, 1e-15)
+    d_abs(fdist.cdf(2.0) + fdist.sf(2.0), 1.0, 1e-14)
+    d_abs(fdist.cdf(fdist.inverse_cdf(0.9)), 0.9, 1e-12)
+}
+
+test "discrete_distributions_parity" {
+    // Poisson
+    assert (try Poisson.new(0.0)).is_err()
+    assert (try Poisson.new(-1.0)).is_err()
+    let p15: Poisson = Poisson.new(1.5)?
+    d_abs(p15.entropy() ?? 0.0, 1.5319591531023763, 1e-14)
+    d_abs(p15.pmf(1u64), 0.3346952402226450, 1e-15)
+    d_abs(p15.ln_pmf(1u64), -1.0945348918918349, 1e-15)
+    d_abs(p15.cdf(1u64), 0.5578254003710750, 1e-14)
+    d_abs(p15.sf(1u64), 0.44217459962892536, 1e-14)
+    assert p15.inverse_cdf(0.0) == 0u64
+    let p108: Poisson = Poisson.new(10.8)?
+    d_abs(p108.pmf(10u64), 0.1213651836594200, 1e-14)
+    d_abs(p108.cdf(10u64), 0.4839692359955690, 1e-14)
+    assert p108.inverse_cdf(0.5) == 11u64
+
+    // Binomial (incl. upstream issues #185 and #330)
+    assert (try Binomial.new(-0.1, 10u64)).is_err()
+    assert (try Binomial.new(1.1, 10u64)).is_err()
+    let b310: Binomial = Binomial.new(0.3, 10u64)?
+    d_abs(b310.pmf(1u64), 0.12106082099999993, 1e-14)
+    d_abs(b310.cdf(1u64), 0.1493083459, 1e-14)
+    d_abs(b310.sf(1u64), 0.8506916541, 1e-14)
+    assert b310.inverse_cdf(b310.cdf(3u64)) == 3u64
+    assert b310.inverse_cdf(b310.cdf(4u64)) == 4u64
+    assert (Binomial.new(0.4, 5u64)?).inverse_cdf(0.3456) == 2u64
+    assert (Binomial.new(0.018, 465u64)?).inverse_cdf(3.472e-4) == 1u64
+    assert (Binomial.new(0.5, 6u64)?).inverse_cdf(0.75) == 4u64
+    assert (Binomial.new(0.05, 2u64)?).inverse_cdf(0.5) == 0u64
+    assert (Binomial.new(0.005, 10u64)?).inverse_cdf(0.9) == 0u64
+
+    // Geometric
+    assert (try Geometric.new(0.0)).is_err()
+    assert (try Geometric.new(1.1)).is_err()
+    let geo: Geometric = Geometric.new(0.3)?
+    assert geo.pmf(0u64) == 0.0
+    d_abs(geo.pmf(1u64), 0.3, 1e-15)
+    d_abs(geo.pmf(3u64), 0.7 * 0.7 * 0.3, 1e-15)
+    d_abs(geo.cdf(3u64) + geo.sf(3u64), 1.0, 1e-15)
+    assert geo.inverse_cdf(0.5) == 2u64
+    assert geo.inverse_cdf(0.0) == 1u64
+
+    // Bernoulli
+    assert (try Bernoulli.new(-0.1)).is_err()
+    let bern: Bernoulli = Bernoulli.new(0.3)?
+    d_abs(bern.pmf(0u64), 0.7, 1e-15)
+    d_abs(bern.pmf(1u64), 0.3, 1e-15)
+    assert bern.pmf(2u64) == 0.0
+    assert bern.inverse_cdf(0.69) == 0u64
+    assert bern.inverse_cdf(0.71) == 1u64
+
+    // NegativeBinomial
+    assert (try NegativeBinomial.new(-1.0, 0.5)).is_err()
+    assert (try NegativeBinomial.new(5.0, 1.5)).is_err()
+    let nb: NegativeBinomial = NegativeBinomial.new(4.0, 0.5)?
+    d_abs(nb.mean() ?? 0.0, 4.0, 1e-15)
+    d_abs(nb.variance() ?? 0.0, 8.0, 1e-15)
+    d_abs(nb.cdf(4u64) + nb.sf(4u64), 1.0, 1e-14)
+    let k_nb: u64 = nb.inverse_cdf(0.6)
+    assert nb.cdf(k_nb) >= 0.6
+    if k_nb > 0u64 {
+        assert nb.cdf(k_nb - 1u64) < 0.6
+    }
+
+    // Hypergeometric
+    assert (try Hypergeometric.new(2u64, 3u64, 2u64)).is_err()
+    assert (try Hypergeometric.new(10u64, 5u64, 20u64)).is_err()
+    let hg: Hypergeometric = Hypergeometric.new(10u64, 5u64, 3u64)?
+    d_abs(hg.mean() ?? 0.0, 1.5, 1e-15)
+    assert hg.pmf(4u64) == 0.0
+    assert hg.ln_pmf(4u64) == std.f64.NEG_INFINITY
+    d_abs(hg.pmf(0u64) + hg.pmf(1u64) + hg.pmf(2u64) + hg.pmf(3u64), 1.0, 1e-14)
+    d_abs(hg.cdf(1u64) + hg.sf(1u64), 1.0, 1e-14)
+    assert hg.inverse_cdf(0.5) == 1u64 || hg.inverse_cdf(0.5) == 2u64
+}

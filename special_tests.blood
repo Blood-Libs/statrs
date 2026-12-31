@@ -1,0 +1,323 @@
+/// Reference accuracy and edge-case tests for special mathematical functions,
+/// ported from upstream `statrs 0.19.1` (`src/function/{erf,gamma,beta,factorial,harmonic,logistic,evaluate}.rs`).
+namespace statrs
+
+priv fn assert_abs(got: f64, want: f64, eps: f64) {
+    assert abs_diff_eq(got, want, eps)
+}
+
+priv fn assert_rel(got: f64, want: f64, max_rel: f64) {
+    assert relative_eq(got, want, 1e-12, max_rel)
+}
+
+test "erf_reference_values" {
+    assert erf(std.f64.NAN).is_nan()
+    assert erf(0.0) == 0.0
+    assert erf(std.f64.INFINITY) == 1.0
+    assert erf(std.f64.NEG_INFINITY) == -1.0
+    assert_abs(erf(-1.0), -0.8427007929497148693412206350826, 1e-14)
+    assert_abs(erf(1e-15), 1.128379167095512661577e-15, 1e-29)
+    assert_abs(erf(0.1), 0.1124629160182848984047122510143, 1e-15)
+    assert_abs(erf(0.2), 0.2227025892104784661764530312093, 1e-15)
+    assert_abs(erf(0.3), 0.3286267594591274161896179853182, 1e-15)
+    assert_abs(erf(0.4), 0.4283923550466684764541096273077, 1e-15)
+    assert_abs(erf(0.5), 0.5204998778130465376827466538920, 1e-15)
+    assert_abs(erf(1.0), 0.8427007929497148693412206350826, 1e-15)
+    assert_abs(erf(1.5), 0.9661051464753107270669762616459, 1e-15)
+    assert_abs(erf(2.0), 0.9953222650189527341620692563673, 1e-15)
+    assert_abs(erf(2.5), 0.9995930479825550410604357842600, 1e-15)
+    assert_abs(erf(3.0), 0.9999779095030014145586272238704, 1e-15)
+    assert_abs(erf(4.0), 0.9999999845827420997199811478403, 1e-15)
+    assert_abs(erf(5.0), 0.9999999999984625402055719651498, 1e-15)
+    assert_abs(erf(6.0), 0.9999999999999999784802632875011, 1e-15)
+}
+
+test "erfc_reference_values" {
+    assert erfc(std.f64.NAN).is_nan()
+    assert erfc(0.0) == 1.0
+    assert erfc(std.f64.INFINITY) == 0.0
+    assert erfc(std.f64.NEG_INFINITY) == 2.0
+    assert_abs(erfc(-1.0), 1.8427007929497148693412206350826, 1e-14)
+    assert_abs(erfc(0.1), 0.8875370839817151015952877489857, 1e-15)
+    assert_abs(erfc(0.2), 0.7772974107895215338235469687907, 1e-15)
+    assert_abs(erfc(0.3), 0.6713732405408725838103820146818, 1e-15)
+    assert_abs(erfc(0.4), 0.5716076449533315235458903726923, 1e-15)
+    assert_abs(erfc(0.5), 0.4795001221869534623172533461080, 1e-15)
+    assert_abs(erfc(1.0), 0.1572992070502851306587793649174, 1e-15)
+    assert_abs(erfc(1.5), 0.0338948535246892729330237383541, 1e-15)
+    assert_abs(erfc(2.0), 0.0046777349810472658379307436327, 1e-15)
+    assert_abs(erfc(2.5), 0.0004069520174449589395642157400, 1e-15)
+    assert_abs(erfc(3.0), 0.0000220904969985854413727761296, 1e-15)
+    assert_abs(erfc(4.0), 0.0000000154172579002800188521597, 1e-20)
+    assert_abs(erfc(5.0), 1.537459794428034850188343485383e-12, 1e-25)
+    assert_abs(erfc(6.0), 2.151973671249891311659335039919e-17, 1e-30)
+    assert_rel(erfc(10.0), 2.088487583762544757000786294958e-45, 1e-13)
+    assert_rel(erfc(15.0), 7.212994172451206666565066558693e-100, 1e-13)
+    assert_rel(erfc(20.0), 5.395865611607900928934999167905e-176, 1e-13)
+    assert erfc(30.0) == 0.0
+}
+
+test "erf_inv_and_erfc_inv_reference_values" {
+    assert erf_inv(std.f64.NAN).is_nan()
+    assert erf_inv(-1.0) == std.f64.NEG_INFINITY
+    assert erf_inv(0.0) == 0.0
+    assert erf_inv(1.0) == std.f64.INFINITY
+    assert erf_inv(std.f64.INFINITY) == std.f64.INFINITY
+    assert erf_inv(std.f64.NEG_INFINITY) == std.f64.NEG_INFINITY
+    assert_abs(erf_inv(1e-15), 8.86226925452758013649e-16, 1e-29)
+    assert_abs(erf_inv(0.1), 0.08885599049425768701574, 1e-14)
+    assert_abs(erf_inv(0.2), 0.1791434546212916764927, 1e-14)
+    assert_abs(erf_inv(0.3), 0.272462714726754355622, 1e-14)
+    assert_abs(erf_inv(0.4), 0.3708071585935579290582, 1e-14)
+    assert_abs(erf_inv(0.5), 0.4769362762044698733814, 1e-14)
+    assert_abs(erf_inv(-0.5), -0.4769362762044698733814, 1e-14)
+
+    assert erfc_inv(std.f64.NAN).is_nan()
+    assert erfc_inv(0.0) == std.f64.INFINITY
+    assert erfc_inv(1.0) == 0.0
+    assert erfc_inv(2.0) == std.f64.NEG_INFINITY
+    assert_abs(erfc_inv(1e-100), 15.065574702593, 1e-11)
+    assert_abs(erfc_inv(1e-30), 8.1486162231699, 1e-12)
+    assert_abs(erfc_inv(1e-20), 6.6015806223551, 1e-13)
+    // True mathematical erfc_inv(1e-10) = 4.5728249673894859... (erfc returns 1.00000000000000e-10)
+    assert_abs(erfc_inv(1e-10), 4.572824967389486, 1e-14)
+    assert_rel(erfc(erfc_inv(1e-10)), 1e-10, 1e-14)
+    // True mathematical erfc_inv(1e-5) = 3.1234132743408749... (erfc returns 1.00000000000000e-5)
+    assert_abs(erfc_inv(1e-5), 3.123413274340875, 1e-14)
+    assert_rel(erfc(erfc_inv(1e-5)), 1e-5, 1e-14)
+    assert_abs(erfc_inv(0.1), 1.16308715367667416284410, 1e-14)
+    assert_abs(erfc_inv(0.2), 0.90619380243682330953597, 1e-14)
+    assert_abs(erfc_inv(0.5), 0.47693627620446987338142, 1e-14)
+    assert_abs(erfc_inv(1.5), -0.47693627620446987338142, 1e-14)
+}
+
+test "gamma_and_ln_gamma_reference_values" {
+    assert gamma(std.f64.NAN).is_nan()
+    assert ln_gamma(std.f64.NAN).is_nan()
+    assert gamma(0.0).is_infinite()
+    assert gamma(-1.0).is_infinite()
+    assert gamma(-2.0).is_infinite()
+    assert gamma(std.f64.INFINITY) == std.f64.INFINITY
+    assert ln_gamma(std.f64.INFINITY) == std.f64.INFINITY
+
+    assert_abs(gamma(0.1), 9.513507698668731836292487, 1e-13)
+    assert_abs(gamma(1.0), 1.0, 1e-15)
+    assert_abs(gamma(1.5), 0.886226925452758013649084, 1e-14)
+    assert_abs(gamma(std.f64.PI / 2.0), 0.890560890381539328010660, 1e-14)
+    assert gamma(2.0) == 1.0
+    assert_abs(gamma(2.5), 1.329340388179137020473626, 1e-13)
+    assert_abs(gamma(3.0), 2.0, 1e-14)
+    assert_abs(gamma(std.f64.PI), 2.288037795340032417959589, 1e-13)
+    assert_abs(gamma(3.5), 3.323350970447842551184064, 1e-14)
+    assert_abs(gamma(4.0), 6.0, 1e-13)
+    assert_abs(gamma(4.5), 11.631728396567448929144224, 1e-12)
+    assert_abs(gamma(5.0), 24.0, 1e-12)
+    assert_abs(gamma(5.5), 52.342777784553520181149008, 1e-12)
+    assert_abs(gamma(10.1), 454760.751441585950867336, 1e-7)
+    // Negative non-integer via reflection: Gamma(-0.5) = -2*sqrt(pi)
+    assert_abs(gamma(-0.5), -2.0 * std.f64.PI.sqrt(), 1e-13)
+    assert_abs(gamma(-1.5), 4.0 * std.f64.PI.sqrt() / 3.0, 1e-13)
+
+    assert_abs(ln_gamma(1.000001e-10), 23.025849929883235215643086, 1e-13)
+    assert_abs(ln_gamma(1.000001e-5), 11.512918692890553714930772, 1e-13)
+    assert_abs(ln_gamma(0.1), 2.252712651734205959869702, 1e-14)
+    assert_abs(ln_gamma(1.0), 0.0, 1e-15)
+    assert_abs(ln_gamma(1.5), -0.120782237635245222345518, 1e-14)
+    assert ln_gamma(2.0) == 0.0
+    assert_abs(ln_gamma(3.0), LN_2, 1e-14)
+    assert_abs(ln_gamma(4.0), 1.791759469228055000812477, 1e-14)
+    assert_abs(ln_gamma(5.0), 3.178053830347945619646942, 1e-14)
+    assert_abs(ln_gamma(10.1), 13.027526738633237958513701, 1e-14)
+    assert_abs(ln_gamma(150.0 + 1e-12), 600.009470555332435406215774, 1e-12)
+    assert_rel(ln_gamma(1.001e7), 1.513421353238179131301198e8, 1e-13)
+}
+
+test "incomplete_gamma_and_inv_gamma_lr" {
+    assert gamma_lr(std.f64.NAN, std.f64.NAN).is_nan()
+    assert_abs(gamma_lr(0.1, 1.0), 0.97587265627367222115949, 1e-14)
+    assert_abs(gamma_lr(0.1, 2.0), 0.99432617602018847196075, 1e-14)
+    assert_abs(gamma_lr(0.1, 8.0), 0.99999507519205198048686, 1e-14)
+    assert_abs(gamma_lr(1.5, 1.0), 0.42759329552912016600095, 1e-13)
+    assert_abs(gamma_lr(1.5, 2.0), 0.73853587005088937779718, 1e-14)
+    assert_abs(gamma_lr(1.5, 8.0), 0.99886601571021467734330, 1e-14)
+    assert_abs(gamma_lr(2.5, 1.0), 0.15085496391539036377411, 1e-13)
+    assert_abs(gamma_lr(2.5, 2.0), 0.45058404864721976739417, 1e-14)
+    assert_abs(gamma_lr(5.5, 1.0), 0.00150411828258380384216, 1e-14)
+    assert_abs(gamma_lr(5.5, 2.0), 0.03008297612122605061517, 1e-14)
+    assert_abs(gamma_lr(5.5, 8.0), 0.85886911973294184646060, 1e-14)
+    assert_abs(gamma_lr(100.0, 90.0), 0.15822098918643016810497, 1e-13)
+    assert_abs(gamma_lr(100.0, 100.0), 0.51329879827914866485731, 1e-13)
+    assert_abs(gamma_lr(100.0, 110.0), 0.84172132993991290619830, 1e-13)
+    assert_abs(gamma_lr(500.0, 450.0), 0.01071723809128974155740, 1e-14)
+    assert_abs(gamma_lr(500.0, 500.0), 0.50594714617076035804705, 1e-13)
+    assert_abs(gamma_lr(500.0, 550.0), 0.98538559187370480595485, 1e-14)
+    assert gamma_lr(1000.0, 10000.0) == 1.0
+    assert gamma_lr(1e50, 1e48) == 0.0
+    assert gamma_lr(1e50, 1e52) == 1.0
+
+    // Upper regularized gamma complements lower
+    assert_abs(gamma_lr(2.5, 2.0) + gamma_ur(2.5, 2.0), 1.0, 1e-14)
+    assert_abs(gamma_lr(5.5, 8.0) + gamma_ur(5.5, 8.0), 1.0, 1e-14)
+    assert_abs(gamma_lr(100.0, 90.0) + gamma_ur(100.0, 90.0), 1.0, 1e-13)
+
+    // Unregularized gamma_li and gamma_ui
+    assert_abs(gamma_li(0.1, 1.0), 9.283972028379885246944, 1e-13)
+    assert_abs(gamma_li(1.5, 2.0), 0.654510373451777320333, 1e-14)
+    assert_abs(gamma_li(5.5, 8.0), 44.95559548019646588462, 1e-12)
+    assert_abs(gamma_li(2.5, 2.0) + gamma_ui(2.5, 2.0), gamma(2.5), 1e-13)
+
+    // Error checking
+    assert (try checked_gamma_lr(-1.0, 1.0)).is_err()
+    assert (try checked_gamma_lr(std.f64.INFINITY, 1.0)).is_err()
+    assert (try checked_gamma_lr(1.0, -1.0)).is_err()
+    assert (try checked_gamma_lr(1.0, std.f64.INFINITY)).is_err()
+    assert (try checked_gamma_ur(-1.0, 1.0)).is_err()
+    assert (try checked_gamma_li(1.0, -1.0)).is_err()
+    assert (try checked_gamma_ui(1.0, -1.0)).is_err()
+    assert (try checked_inv_gamma_lr(0.0, 0.5)).is_err()
+    assert (try checked_inv_gamma_lr(2.0, -0.1)).is_err()
+    assert (try checked_inv_gamma_lr(2.0, 1.1)).is_err()
+
+    // inv_gamma_lr round-trip across small, medium, and huge shape a
+    let shapes: [f64; 5] = [0.25, 1.0, 2.5, 25.0, 64878.5]
+    let probs: [f64; 5] = [0.005, 0.1, 0.5, 0.9, 0.995]
+    for si in 0u64..5u64 {
+        let a: f64 = shapes[si]
+        let tol: f64 = if a > 1000.0 { 1e-10 } else { 1e-12 }
+        for pi in 0u64..5u64 {
+            let p: f64 = probs[pi]
+            let x: f64 = checked_inv_gamma_lr(a, p)?
+            let p_back: f64 = gamma_lr(a, x)
+            assert_abs(p_back, p, tol)
+        }
+    }
+}
+
+test "digamma_and_inv_digamma_reference_values" {
+    assert digamma(std.f64.NAN).is_nan()
+    assert digamma(-1.0 + 5e-10).is_finite()
+    assert_abs(digamma(-1.5), 0.7031566406452431872257, 1e-14)
+    assert_abs(digamma(-0.5), 0.0364899739785765205590, 1e-14)
+    assert_abs(digamma(0.1), -10.423754940411076232100, 1e-13)
+    assert_abs(digamma(1.0), -0.5772156649015328606065, 1e-14)
+    assert_abs(digamma(1.5), 0.0364899739785765205590, 1e-14)
+    assert_abs(digamma(std.f64.PI / 2.0), 0.1006733764274023863680, 1e-14)
+    assert_abs(digamma(2.0), 0.4227843350984671393935, 1e-14)
+    assert_abs(digamma(2.5), 0.7031566406452431872257, 1e-14)
+    assert_abs(digamma(3.0), 0.9227843350984671393935, 1e-14)
+    assert_abs(digamma(std.f64.PI), 0.9772133079420067332921, 1e-14)
+    assert_abs(digamma(5.5), 1.6110931485817511237336, 1e-14)
+    assert_abs(digamma(10.1), 2.2622143570941481235562, 1e-14)
+
+    assert inv_digamma(std.f64.NAN).is_nan()
+    assert inv_digamma(std.f64.NEG_INFINITY) == 0.0
+    assert_abs(inv_digamma(-10.423754940411076232100), 0.1, 1e-14)
+    assert_abs(inv_digamma(-0.5772156649015328606065), 1.0, 1e-14)
+    assert_abs(inv_digamma(0.4227843350984671393935), 2.0, 1e-14)
+    assert_abs(inv_digamma(0.9772133079420067332921), std.f64.PI, 1e-14)
+    assert_abs(inv_digamma(2.2622143570941481235562), 10.1, 1e-13)
+}
+
+test "beta_functions_reference_values" {
+    assert_rel(ln_beta(0.5, 0.5), 1.144729885849400174144, 1e-14)
+    assert_rel(ln_beta(1.0, 0.5), LN_2, 1e-14)
+    assert_rel(ln_beta(2.5, 0.5), 0.163900632837673937284, 1e-14)
+    assert_abs(ln_beta(1.0, 1.0), 0.0, 1e-14)
+    assert_rel(ln_beta(2.5, 1.0), -0.9162907318741550651835, 1e-14)
+    assert_rel(ln_beta(2.5, 2.5), -2.608688089402107300388, 1e-14)
+
+    assert_rel(beta(0.5, 0.5), std.f64.PI, 1e-14)
+    assert_rel(beta(1.0, 0.5), 2.0, 1e-14)
+    assert_rel(beta(2.5, 0.5), 1.17809724509617246442, 1e-14)
+    assert_rel(beta(1.0, 1.0), 1.0, 1e-14)
+    assert_rel(beta(2.5, 1.0), 0.4, 1e-14)
+    assert_rel(beta(2.5, 2.5), 0.073631077818510779026, 1e-14)
+
+    assert_rel(beta_inc(0.5, 0.5, 0.5), std.f64.HALF_PI, 1e-14)
+    assert_rel(beta_inc(1.0, 0.5, 0.5), 0.5857864376269049511983, 1e-14)
+    assert_rel(beta_inc(0.5, 1.0, 0.5), SQRT_2, 1e-14)
+    assert_rel(beta_inc(2.5, 2.5, 0.5), 0.03681553890925538951323, 1e-14)
+
+    assert_abs(beta_reg(0.5, 0.5, 0.5), 0.5, 1e-14)
+    assert beta_reg(0.5, 0.5, 1.0) == 1.0
+    assert_abs(beta_reg(1.0, 0.5, 0.5), 0.292893218813452475599, 1e-14)
+    assert_abs(beta_reg(2.5, 0.5, 0.5), 0.07558681842161243795, 1e-14)
+    assert_abs(beta_reg(0.5, 1.0, 0.5), FRAC_1_SQRT_2, 1e-14)
+    assert_abs(beta_reg(2.5, 1.0, 0.5), 0.1767766952966368811, 1e-14)
+    assert_abs(beta_reg(0.5, 2.5, 0.5), 0.92441318157838756205, 1e-14)
+    assert_abs(beta_reg(1.0, 2.5, 0.5), 0.8232233047033631189, 1e-14)
+    assert_abs(beta_reg(2.5, 2.5, 0.5), 0.5, 1e-14)
+
+    // Checked errors
+    assert (try checked_ln_beta(0.0, 0.5)).is_err()
+    assert (try checked_ln_beta(0.5, 0.0)).is_err()
+    assert (try checked_beta(0.0, 0.5)).is_err()
+    assert (try checked_beta_inc(1.0, 1.0, -0.1)).is_err()
+    assert (try checked_beta_reg(1.0, 1.0, 1.1)).is_err()
+    assert (try checked_inv_beta_reg(1.0, 1.0, -0.1)).is_err()
+    assert (try checked_inv_beta_reg(0.0, 1.0, 0.5)).is_err()
+
+    // inv_beta_reg round-trips
+    let xs: [f64; 5] = [0.01, 0.15, 0.5, 0.85, 0.99]
+    for i in 0u64..5u64 {
+        let p: f64 = xs[i]
+        let r1: f64 = checked_inv_beta_reg(0.5, 0.5, p)?
+        assert_abs(beta_reg(0.5, 0.5, r1), p, 1e-12)
+        let r2: f64 = checked_inv_beta_reg(2.5, 5.0, p)?
+        assert_abs(beta_reg(2.5, 5.0, r2), p, 1e-12)
+        let r3: f64 = checked_inv_beta_reg(12.0, 3.0, p)?
+        assert_abs(beta_reg(12.0, 3.0, r3), p, 1e-12)
+    }
+}
+
+test "factorial_binomial_multinomial_harmonic_logistic" {
+    assert (factorial(0u64) - 1.0).abs() < std.f64.EPSILON
+    assert (factorial(70u64) - 1.197857166996989e100).abs() < 1e86
+    assert factorial(170u64) == 7.257415615307994e306
+    assert factorial(171u64) == std.f64.INFINITY
+    assert factorial(std.u64.MAX) == std.f64.INFINITY
+
+    let fac: f64 = 1.0
+    for i in 1u64..171u64 {
+        fac *= i.to_f64()
+        assert factorial(i) == fac
+        assert_abs(ln_factorial(i), fac.ln(), 1e-13)
+    }
+
+    assert_abs(ln_factorial(1024u64), 6078.2118847500501140, 1e-11)
+    assert_abs(ln_factorial(4096u64), 29978.648060844048236, 1e-10)
+    assert_abs(ln_factorial(32768u64), 307933.81973375485425, 1e-9)
+    assert_abs(ln_factorial(131072u64), 1413421.9939462073242, 1e-8)
+
+    assert binomial(1u64, 1u64) == 1.0
+    assert binomial(5u64, 2u64) == 10.0
+    assert choose(7u64, 3u64) == 35.0
+    assert binomial(1u64, 0u64) == 1.0
+    assert binomial(0u64, 1u64) == 0.0
+    assert binomial(5u64, 7u64) == 0.0
+    assert_abs(ln_binomial(5u64, 2u64), 10.0f64.ln(), 1e-14)
+    assert_abs(ln_binomial(7u64, 3u64), 35.0f64.ln(), 1e-14)
+    assert ln_binomial(5u64, 7u64) == std.f64.NEG_INFINITY
+
+    let m1: [u64; 2] = [1u64, 0u64]
+    let m2: [u64; 2] = [3u64, 2u64]
+    let m3: [u64; 2] = [3u64, 4u64]
+    let mbad: [u64; 2] = [1u64, 1u64]
+    assert_abs(multinomial(1u64, m1), 1.0, 1e-14)
+    assert_abs(multinomial(5u64, m2), 10.0, 1e-14)
+    assert_abs(multinomial(7u64, m3), 35.0, 1e-14)
+    assert checked_multinomial(1u64, mbad) == .None
+
+    assert harmonic(0u64) == 1.0
+    assert_abs(harmonic(1u64), 1.0, 1e-14)
+    assert_abs(harmonic(4u64), 25.0 / 12.0, 1e-14)
+    assert_abs(gen_harmonic(3u64, 2.0), 1.0 + 0.25 + 1.0 / 9.0, 1e-14)
+
+    assert_abs(logistic(0.0), 0.5, 1e-15)
+    assert logistic(std.f64.INFINITY) == 1.0
+    assert logistic(std.f64.NEG_INFINITY) == 0.0
+    assert_abs(logit(0.5), 0.0, 1e-15)
+    assert_abs(logit(logistic(2.5)), 2.5, 1e-14)
+    assert checked_logit(-0.1) == .None
+    assert checked_logit(1.1) == .None
+}

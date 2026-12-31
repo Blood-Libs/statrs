@@ -1,0 +1,183 @@
+/// Unit and edge-case tests for descriptive statistics, OnlineMoments,
+/// covariance, Pearson correlation, norms, order statistics, and ranks.
+namespace statrs
+
+priv fn s_abs(got: f64, want: f64, eps: f64) {
+    assert abs_diff_eq(got, want, eps)
+}
+
+test "descriptive_empty_and_nan_behavior" {
+    let empty: [f64; 0] = []
+    assert min(empty).is_nan()
+    assert max(empty).is_nan()
+    assert abs_min(empty).is_nan()
+    assert abs_max(empty).is_nan()
+    assert mean(empty).is_nan()
+    assert variance(empty).is_nan()
+    assert std_dev(empty).is_nan()
+    assert population_variance(empty).is_nan()
+    assert population_std_dev(empty).is_nan()
+    assert geometric_mean(empty).is_nan()
+    assert harmonic_mean(empty).is_nan()
+    assert quadratic_mean(empty).is_nan()
+    assert skewness(empty).is_nan()
+    assert kurtosis(empty).is_nan()
+    assert covariance(empty, empty).is_nan()
+    assert population_covariance(empty, empty).is_nan()
+    assert pearson_correlation(empty, empty).is_nan()
+    assert l1_norm(empty) == 0.0
+    assert l2_norm(empty) == 0.0
+    assert linf_norm(empty) == 0.0
+
+    let with_nan: [f64; 4] = [0.0, std.f64.NAN, 3.0, -2.0]
+    assert min(with_nan).is_nan()
+    assert max(with_nan).is_nan()
+    assert abs_min(with_nan).is_nan()
+    assert abs_max(with_nan).is_nan()
+    assert mean(with_nan).is_nan()
+    assert variance(with_nan).is_nan()
+    assert l2_norm(with_nan).is_nan()
+}
+
+test "descriptive_known_datasets" {
+    let xs: [f64; 8] = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    assert min(xs) == 2.0
+    assert max(xs) == 9.0
+    assert abs_min(xs) == 2.0
+    assert abs_max(xs) == 9.0
+    s_abs(mean(xs), 5.0, 1e-15)
+    s_abs(variance(xs), 32.0 / 7.0, 1e-14)
+    s_abs(std_dev(xs), (32.0f64 / 7.0f64).sqrt(), 1e-14)
+    s_abs(population_variance(xs), 4.0, 1e-15)
+    s_abs(population_std_dev(xs), 2.0, 1e-15)
+    s_abs(skewness(xs), 0.65625, 1e-14)
+    // M4 for [-3,-1,-1,-1,0,0,2,4]: 81+1+1+1+0+0+16+256 = 356, M4/8 = 44.5, (M2/8)^2 = 16 => 44.5/16 - 3 = -0.21875
+    s_abs(kurtosis(xs), -0.21875, 1e-14)
+
+    let z: [f64; 3] = [0.0, 3.0, -2.0]
+    s_abs(mean(z), 1.0 / 3.0, 1e-15)
+    s_abs(variance(z), 19.0 / 3.0, 1e-14)
+    assert abs_min(z) == 0.0
+    assert abs_max(z) == 3.0
+    assert l1_norm(z) == 5.0
+    s_abs(l2_norm(z), 13.0f64.sqrt(), 1e-15)
+    assert linf_norm(z) == 3.0
+
+    // Overflow-safe l2_norm
+    let huge: [f64; 2] = [3e200, 4e200]
+    assert relative_eq(l2_norm(huge), 5e200, 1e-12, 1e-14)
+
+    // Geometric, harmonic, quadratic means
+    let pos: [f64; 4] = [1.0, 2.0, 4.0, 8.0]
+    s_abs(geometric_mean(pos), 8.0f64.sqrt(), 1e-14)
+    s_abs(harmonic_mean(pos), 4.0 / (1.0 + 0.5 + 0.25 + 0.125), 1e-14)
+    s_abs(quadratic_mean(pos), (85.0f64 / 4.0f64).sqrt(), 1e-14)
+    let neg_h: [f64; 2] = [1.0, -2.0]
+    assert harmonic_mean(neg_h).is_nan()
+}
+
+test "online_moments_and_covariance_pearson" {
+    let om1: OnlineMoments = OnlineMoments.new().push(5.0)
+    assert om1.count() == 1u64
+    assert om1.mean() == .Some(5.0)
+    assert om1.variance() == .None
+    assert om1.population_variance() == .Some(0.0)
+    assert om1.skewness() == .None
+    assert om1.kurtosis() == .None
+
+    let xs: [f64; 5] = [1.0, 2.0, 3.0, 4.0, 5.0]
+    let ys: [f64; 5] = [2.0, 4.0, 6.0, 8.0, 10.0]
+    let zs: [f64; 5] = [10.0, 8.0, 6.0, 4.0, 2.0]
+    let short: [f64; 3] = [1.0, 2.0, 3.0]
+
+    assert (try checked_covariance(xs, short)).is_err()
+    assert (try checked_population_covariance(xs, short)).is_err()
+    assert (try checked_pearson_correlation(xs, short)).is_err()
+
+    s_abs(checked_covariance(xs, ys)?, 5.0, 1e-14)
+    s_abs(checked_population_covariance(xs, ys)?, 4.0, 1e-14)
+    s_abs(checked_pearson_correlation(xs, ys)?, 1.0, 1e-14)
+    s_abs(checked_pearson_correlation(xs, zs)?, -1.0, 1e-14)
+
+    let constant: [f64; 5] = [3.0, 3.0, 3.0, 3.0, 3.0]
+    assert pearson_correlation(xs, constant).is_nan()
+    s_abs(skewness(constant), 0.0, 1e-15)
+    s_abs(kurtosis(constant), 0.0, 1e-15)
+}
+
+test "order_statistics_quantiles_and_data_container" {
+    let raw: [f64; 10] = [1.0, 5.0, 3.0, 4.0, 10.0, 9.0, 6.0, 7.0, 8.0, 2.0]
+    let d: Data = Data.from_slice(raw)
+    assert d.len() == 10u64
+    assert !d.is_empty()
+    assert d.min() == 1.0
+    assert d.max() == 10.0
+    assert d.percentile(0u64) == 1.0
+    assert d.percentile(50u64) == 5.5
+    assert d.percentile(100u64) == 10.0
+    assert d.percentile(105u64).is_nan()
+    assert d.median() == 5.5
+    assert d.order_statistic(0u64).is_nan()
+    assert d.order_statistic(11u64).is_nan()
+    assert d.order_statistic(1u64) == 1.0
+    assert d.order_statistic(5u64) == 5.0
+    assert d.order_statistic(10u64) == 10.0
+
+    // Hyndman-Fan R-8 quartiles from upstream docs: [2.0, 1.0, 3.0, 4.0]
+    let q_arr: [f64; 4] = [2.0, 1.0, 3.0, 4.0]
+    let qd: Data = Data.from_slice(q_arr)
+    s_abs(qd.lower_quartile(), 1.4166666666666667, 1e-14)
+    s_abs(qd.upper_quartile(), 3.5833333333333335, 1e-14)
+    s_abs(qd.interquartile_range(), 2.1666666666666665, 1e-14)
+
+    // Zero-alloc scratch variants preserve src unchanged
+    let scratch: [f64; 4] = [0.0; 4]
+    s_abs(quantile_into(q_arr, mut scratch, 0.25)?, 1.4166666666666667, 1e-14)
+    s_abs(median_into(q_arr, mut scratch)?, 2.5, 1e-15)
+    s_abs(interquartile_range_into(q_arr, mut scratch)?, 2.1666666666666665, 1e-14)
+    assert q_arr[0u64] == 2.0
+    assert q_arr[1u64] == 1.0
+
+    // Signed zero total_cmp preservation & NaN non-trapping
+    let sz: [f64; 4] = [0.0, -0.0, -1.0, 1.0]
+    assert order_statistic_in_place(mut sz, 2u64).to_bits() == (-0.0f64).to_bits()
+    assert order_statistic_in_place(mut sz, 3u64).to_bits() == (0.0f64).to_bits()
+
+    let with_nan: [f64; 4] = [3.0, std.f64.NAN, 1.0, 2.0]
+    assert order_statistic_in_place(mut with_nan, 2u64) == 2.0
+    assert order_statistic_in_place(mut with_nan, 4u64).is_nan()
+}
+
+test "ranks_all_tie_breakers" {
+    let y: [f64; 4] = [1.0, 3.0, 2.0, 2.0]
+    let d: Data = Data.from_slice(y)
+
+    let r_avg: Vec<f64> = d.ranks(.Average)
+    assert r_avg.len() == 4u64
+    let a: [f64] = r_avg.view_of()
+    assert a[0u64] == 1.0
+    assert a[1u64] == 4.0
+    assert a[2u64] == 2.5
+    assert a[3u64] == 2.5
+
+    let r_min: Vec<f64> = d.ranks(.Min)
+    let m: [f64] = r_min.view_of()
+    assert m[0u64] == 1.0
+    assert m[1u64] == 4.0
+    assert m[2u64] == 2.0
+    assert m[3u64] == 2.0
+
+    let r_max: Vec<f64> = d.ranks(.Max)
+    let mx: [f64] = r_max.view_of()
+    assert mx[0u64] == 1.0
+    assert mx[1u64] == 4.0
+    assert mx[2u64] == 3.0
+    assert mx[3u64] == 3.0
+
+    let r_first: Vec<f64> = d.ranks(.First)
+    let f: [f64] = r_first.view_of()
+    assert f[0u64] == 1.0
+    assert f[1u64] == 4.0
+    assert f[2u64] == 2.0
+    assert f[3u64] == 3.0
+}

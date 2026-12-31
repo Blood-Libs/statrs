@@ -1,0 +1,698 @@
+/// Discrete probability distributions matching `statrs 0.19.1` numerical
+/// parity with zero heap allocations:
+/// `Poisson`, `Binomial`, `Geometric`, `Bernoulli`, `NegativeBinomial`, and
+/// `Hypergeometric`.
+namespace statrs
+
+// ---------------------------------------------------------------------------
+// 1. Poisson
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Poisson` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum PoissonError {
+    /// Rate `lambda` is `NaN`, zero, or negative.
+    LambdaInvalid,
+}
+
+/// Poisson distribution `Poisson(lambda)`.
+@derive(Copy, std.Show)
+pub struct Poisson {
+    priv lam: f64,
+}
+
+pub fn Poisson.new(lambda: f64) -> Poisson fails { PoissonError } {
+    if lambda.is_nan() || lambda <= 0.0 {
+        fail .LambdaInvalid
+    }
+    Poisson { lam: lambda }
+}
+
+@inline pub fn Poisson.lambda(d: Poisson) -> f64 { d.lam }
+
+@inline
+pub fn Poisson.pmf(d: Poisson, x: u64) -> f64 {
+    (-d.lam + x.to_f64() * d.lam.ln() - ln_factorial(x)).exp()
+}
+
+@inline
+pub fn Poisson.ln_pmf(d: Poisson, x: u64) -> f64 {
+    -d.lam + x.to_f64() * d.lam.ln() - ln_factorial(x)
+}
+
+@inline
+pub fn Poisson.cdf(d: Poisson, x: u64) -> f64 {
+    gamma_ur_unchecked(x.to_f64() + 1.0, d.lam)
+}
+
+@inline
+pub fn Poisson.sf(d: Poisson, x: u64) -> f64 {
+    gamma_lr_unchecked(x.to_f64() + 1.0, d.lam)
+}
+
+pub fn Poisson.try_inverse_cdf(d: Poisson, p: f64) -> u64 fails { InverseCdfError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if p <= d.cdf(0u64) {
+        return 0u64
+    }
+    if p == 1.0 {
+        return std.u64.MAX
+    }
+    let lb: u64 = 0u64
+    let ub: u64 = 2u64
+    while d.cdf(ub) < p {
+        if ub >= (std.u64.MAX >> 1u64) {
+            ub = std.u64.MAX
+            break
+        }
+        ub = ub * 2u64
+    }
+    while lb + 1u64 < ub {
+        let mid: u64 = lb + ((ub - lb) >> 1u64)
+        if d.cdf(mid) >= p {
+            ub = mid
+        } else {
+            lb = mid
+        }
+    }
+    ub
+}
+
+@inline
+pub fn Poisson.inverse_cdf(d: Poisson, p: f64) -> u64 {
+    d.try_inverse_cdf(p) ?? 0u64
+}
+
+@inline pub fn Poisson.mean(d: Poisson) -> Option<f64> { .Some(d.lam) }
+@inline pub fn Poisson.variance(d: Poisson) -> Option<f64> { .Some(d.lam) }
+@inline pub fn Poisson.std_dev(d: Poisson) -> Option<f64> { .Some(d.lam.sqrt()) }
+
+pub fn Poisson.entropy(d: Poisson) -> Option<f64> {
+    let l2: f64 = d.lam * d.lam
+    .Some(
+        0.5 * (2.0 * std.f64.PI * std.f64.E * d.lam).ln()
+            - 1.0 / (12.0 * d.lam)
+            - 1.0 / (24.0 * l2)
+            - 19.0 / (360.0 * l2 * d.lam),
+    )
+}
+
+@inline pub fn Poisson.skewness(d: Poisson) -> Option<f64> { .Some(1.0 / d.lam.sqrt()) }
+@inline pub fn Poisson.median(d: Poisson) -> f64 { (d.lam + 1.0 / 3.0 - 0.02 / d.lam).floor() }
+@inline pub fn Poisson.mode(d: Poisson) -> Option<u64> { .Some(d.lam.floor().to_u64()) }
+@inline pub fn Poisson.min(_: Poisson) -> u64 { 0u64 }
+@inline pub fn Poisson.max(_: Poisson) -> u64 { std.u64.MAX }
+
+// ---------------------------------------------------------------------------
+// 2. Binomial
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Binomial` or `Bernoulli` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum BinomialError {
+    /// Probability `p` is `NaN` or outside `[0, 1]`.
+    ProbabilityInvalid,
+}
+
+/// Binomial distribution `Binomial(p, n)`.
+@derive(Copy, std.Show)
+pub struct Binomial {
+    priv p_val: f64,
+    priv n_val: u64,
+}
+
+pub fn Binomial.new(p: f64, n: u64) -> Binomial fails { BinomialError } {
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .ProbabilityInvalid
+    }
+    Binomial { p_val: p, n_val: n }
+}
+
+@inline pub fn Binomial.p(d: Binomial) -> f64 { d.p_val }
+@inline pub fn Binomial.n(d: Binomial) -> u64 { d.n_val }
+
+pub fn Binomial.pmf(d: Binomial, x: u64) -> f64 {
+    if x > d.n_val {
+        0.0
+    } else if d.p_val == 0.0 {
+        if x == 0u64 { 1.0 } else { 0.0 }
+    } else if d.p_val == 1.0 {
+        if x == d.n_val { 1.0 } else { 0.0 }
+    } else {
+        (ln_binomial(d.n_val, x)
+            + x.to_f64() * d.p_val.ln()
+            + (d.n_val - x).to_f64() * (1.0 - d.p_val).ln())
+            .exp()
+    }
+}
+
+pub fn Binomial.ln_pmf(d: Binomial, x: u64) -> f64 {
+    if x > d.n_val {
+        std.f64.NEG_INFINITY
+    } else if d.p_val == 0.0 {
+        if x == 0u64 { 0.0 } else { std.f64.NEG_INFINITY }
+    } else if d.p_val == 1.0 {
+        if x == d.n_val { 0.0 } else { std.f64.NEG_INFINITY }
+    } else {
+        ln_binomial(d.n_val, x)
+            + x.to_f64() * d.p_val.ln()
+            + (d.n_val - x).to_f64() * (1.0 - d.p_val).ln()
+    }
+}
+
+pub fn Binomial.cdf(d: Binomial, x: u64) -> f64 {
+    if x >= d.n_val {
+        1.0
+    } else {
+        beta_reg_unchecked((d.n_val - x).to_f64(), x.to_f64() + 1.0, 1.0 - d.p_val)
+    }
+}
+
+pub fn Binomial.sf(d: Binomial, x: u64) -> f64 {
+    if x >= d.n_val {
+        0.0
+    } else {
+        beta_reg_unchecked(x.to_f64() + 1.0, (d.n_val - x).to_f64(), d.p_val)
+    }
+}
+
+pub fn Binomial.try_inverse_cdf(d: Binomial, prob: f64) -> u64 fails { InverseCdfError } {
+    if prob.is_nan() || prob < 0.0 || prob > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if prob <= d.cdf(0u64) {
+        return 0u64
+    }
+    if prob == 1.0 {
+        return d.n_val
+    }
+    let lb: u64 = 0u64
+    let ub: u64 = d.n_val
+    while lb + 1u64 < ub {
+        let mid: u64 = lb + ((ub - lb) >> 1u64)
+        if d.cdf(mid) >= prob {
+            ub = mid
+        } else {
+            lb = mid
+        }
+    }
+    ub
+}
+
+@inline
+pub fn Binomial.inverse_cdf(d: Binomial, prob: f64) -> u64 {
+    d.try_inverse_cdf(prob) ?? 0u64
+}
+
+@inline pub fn Binomial.mean(d: Binomial) -> Option<f64> { .Some(d.p_val * d.n_val.to_f64()) }
+@inline pub fn Binomial.variance(d: Binomial) -> Option<f64> { .Some(d.p_val * (1.0 - d.p_val) * d.n_val.to_f64()) }
+@inline pub fn Binomial.std_dev(d: Binomial) -> Option<f64> { .Some((d.p_val * (1.0 - d.p_val) * d.n_val.to_f64()).sqrt()) }
+
+pub fn Binomial.entropy(d: Binomial) -> Option<f64> {
+    if d.p_val == 0.0 || d.p_val == 1.0 {
+        return .Some(0.0)
+    }
+    let acc: f64 = 0.0
+    let x: u64 = 0u64
+    while x <= d.n_val {
+        let px: f64 = d.pmf(x)
+        if px != 0.0 {
+            acc -= px * px.ln()
+        }
+        x += 1u64
+    }
+    .Some(acc)
+}
+
+pub fn Binomial.skewness(d: Binomial) -> Option<f64> {
+    .Some((1.0 - 2.0 * d.p_val) / (d.n_val.to_f64() * d.p_val * (1.0 - d.p_val)).sqrt())
+}
+
+@inline pub fn Binomial.median(d: Binomial) -> f64 { (d.p_val * d.n_val.to_f64()).floor() }
+
+pub fn Binomial.mode(d: Binomial) -> Option<u64> {
+    if d.p_val == 0.0 {
+        .Some(0u64)
+    } else if d.p_val == 1.0 {
+        .Some(d.n_val)
+    } else {
+        .Some(((d.n_val.to_f64() + 1.0) * d.p_val).floor().to_u64())
+    }
+}
+
+@inline pub fn Binomial.min(_: Binomial) -> u64 { 0u64 }
+@inline pub fn Binomial.max(d: Binomial) -> u64 { d.n_val }
+
+// ---------------------------------------------------------------------------
+// 3. Geometric
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Geometric` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum GeometricError {
+    /// Probability `p` is `NaN` or outside `(0, 1]`.
+    ProbabilityInvalid,
+}
+
+/// Shifted geometric distribution `Geometric(p)` supported on `{1, 2, ...}`.
+@derive(Copy, std.Show)
+pub struct Geometric {
+    priv p_val: f64,
+}
+
+pub fn Geometric.new(p: f64) -> Geometric fails { GeometricError } {
+    if p.is_nan() || p <= 0.0 || p > 1.0 {
+        fail .ProbabilityInvalid
+    }
+    Geometric { p_val: p }
+}
+
+@inline pub fn Geometric.p(d: Geometric) -> f64 { d.p_val }
+
+pub fn Geometric.pmf(d: Geometric, x: u64) -> f64 {
+    if x == 0u64 {
+        0.0
+    } else if x - 1u64 <= 2147483647u64 {
+        powi_f64(1.0 - d.p_val, (x - 1u64).to_i32()) * d.p_val
+    } else if d.p_val == 1.0 {
+        0.0
+    } else {
+        ((x - 1u64).to_f64() * (-d.p_val).log1p() + d.p_val.ln()).exp()
+    }
+}
+
+pub fn Geometric.ln_pmf(d: Geometric, x: u64) -> f64 {
+    if x == 0u64 {
+        std.f64.NEG_INFINITY
+    } else if d.p_val == 1.0 && x == 1u64 {
+        0.0
+    } else if d.p_val == 1.0 {
+        std.f64.NEG_INFINITY
+    } else {
+        ((x - 1u64).to_f64() * (-d.p_val).log1p()) + d.p_val.ln()
+    }
+}
+
+@inline
+pub fn Geometric.cdf(d: Geometric, x: u64) -> f64 {
+    if x == 0u64 {
+        0.0
+    } else {
+        -((-d.p_val).log1p() * x.to_f64()).expm1()
+    }
+}
+
+@inline
+pub fn Geometric.sf(d: Geometric, x: u64) -> f64 {
+    if x == 0u64 {
+        1.0
+    } else {
+        ((-d.p_val).log1p() * x.to_f64()).exp()
+    }
+}
+
+pub fn Geometric.try_inverse_cdf(d: Geometric, x: f64) -> u64 fails { InverseCdfError } {
+    if x.is_nan() || x < 0.0 || x > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if x == 0.0 {
+        return 1u64
+    }
+    if x == 1.0 {
+        return d.max()
+    }
+    if d.p_val == 1.0 {
+        return 1u64
+    }
+    let k: f64 = (-x).log1p() / (-d.p_val).log1p()
+    if !k.is_finite() {
+        fail .Overflow
+    }
+    let kc: f64 = k.ceil()
+    if kc >= std.u64.MAX.to_f64() {
+        fail .Overflow
+    }
+    kc.to_u64()
+}
+
+@inline
+pub fn Geometric.inverse_cdf(d: Geometric, x: f64) -> u64 {
+    d.try_inverse_cdf(x) ?? 0u64
+}
+
+@inline pub fn Geometric.mean(d: Geometric) -> Option<f64> { .Some(1.0 / d.p_val) }
+@inline pub fn Geometric.variance(d: Geometric) -> Option<f64> { .Some((1.0 - d.p_val) / (d.p_val * d.p_val)) }
+@inline pub fn Geometric.std_dev(d: Geometric) -> Option<f64> { .Some(((1.0 - d.p_val) / (d.p_val * d.p_val)).sqrt()) }
+
+pub fn Geometric.entropy(d: Geometric) -> Option<f64> {
+    let inv: f64 = 1.0 / d.p_val
+    .Some(-inv * (1.0 - d.p_val).ln() + (inv - 1.0).ln())
+}
+
+pub fn Geometric.skewness(d: Geometric) -> Option<f64> {
+    if d.p_val == 1.0 {
+        .Some(std.f64.INFINITY)
+    } else {
+        .Some((2.0 - d.p_val) / (1.0 - d.p_val).sqrt())
+    }
+}
+
+@inline pub fn Geometric.median(d: Geometric) -> f64 { (-LN_2 / (1.0 - d.p_val).ln()).ceil() }
+@inline pub fn Geometric.mode(_: Geometric) -> Option<u64> { .Some(1u64) }
+@inline pub fn Geometric.min(_: Geometric) -> u64 { 1u64 }
+@inline pub fn Geometric.max(d: Geometric) -> u64 { if d.p_val == 1.0 { 1u64 } else { std.u64.MAX } }
+
+// ---------------------------------------------------------------------------
+// 4. Bernoulli
+// ---------------------------------------------------------------------------
+
+/// Bernoulli distribution `Bernoulli(p)`, equivalent to `Binomial(p, 1)`.
+@derive(Copy, std.Show)
+pub struct Bernoulli {
+    priv b: Binomial,
+}
+
+pub fn Bernoulli.new(p: f64) -> Bernoulli fails { BinomialError } {
+    let b: Binomial = Binomial.new(p, 1u64)?
+    Bernoulli { b }
+}
+
+@inline pub fn Bernoulli.p(d: Bernoulli) -> f64 { d.b.p() }
+@inline pub fn Bernoulli.n(_: Bernoulli) -> u64 { 1u64 }
+@inline pub fn Bernoulli.pmf(d: Bernoulli, x: u64) -> f64 { d.b.pmf(x) }
+@inline pub fn Bernoulli.ln_pmf(d: Bernoulli, x: u64) -> f64 { d.b.ln_pmf(x) }
+
+@inline
+pub fn Bernoulli.cdf(d: Bernoulli, x: u64) -> f64 {
+    if x >= 1u64 { 1.0 } else { 1.0 - d.b.p() }
+}
+
+@inline pub fn Bernoulli.sf(d: Bernoulli, x: u64) -> f64 { d.b.sf(x) }
+
+pub fn Bernoulli.try_inverse_cdf(d: Bernoulli, prob: f64) -> u64 fails { InverseCdfError } {
+    if prob.is_nan() || prob < 0.0 || prob > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if prob <= 1.0 - d.b.p() { 0u64 } else { 1u64 }
+}
+
+@inline
+pub fn Bernoulli.inverse_cdf(d: Bernoulli, prob: f64) -> u64 {
+    d.try_inverse_cdf(prob) ?? 0u64
+}
+
+@inline pub fn Bernoulli.mean(d: Bernoulli) -> Option<f64> { d.b.mean() }
+@inline pub fn Bernoulli.variance(d: Bernoulli) -> Option<f64> { d.b.variance() }
+@inline pub fn Bernoulli.std_dev(d: Bernoulli) -> Option<f64> { d.b.std_dev() }
+@inline pub fn Bernoulli.entropy(d: Bernoulli) -> Option<f64> { d.b.entropy() }
+@inline pub fn Bernoulli.skewness(d: Bernoulli) -> Option<f64> { d.b.skewness() }
+@inline pub fn Bernoulli.median(d: Bernoulli) -> f64 { d.b.median() }
+@inline pub fn Bernoulli.mode(d: Bernoulli) -> Option<u64> { d.b.mode() }
+@inline pub fn Bernoulli.min(_: Bernoulli) -> u64 { 0u64 }
+@inline pub fn Bernoulli.max(_: Bernoulli) -> u64 { 1u64 }
+
+// ---------------------------------------------------------------------------
+// 5. NegativeBinomial
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `NegativeBinomial` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum NegativeBinomialError {
+    /// `r` is `NaN` or negative.
+    RInvalid,
+    /// `p` is `NaN` or outside `[0, 1]`.
+    PInvalid,
+}
+
+/// Negative binomial distribution `NegativeBinomial(r, p)` modeling the count
+/// of failures before `r` successes with per-trial success probability `p`.
+@derive(Copy, std.Show)
+pub struct NegativeBinomial {
+    priv r_val: f64,
+    priv p_val: f64,
+}
+
+pub fn NegativeBinomial.new(r: f64, p: f64) -> NegativeBinomial fails { NegativeBinomialError } {
+    if r.is_nan() || r < 0.0 {
+        fail .RInvalid
+    }
+    if p.is_nan() || p < 0.0 || p > 1.0 {
+        fail .PInvalid
+    }
+    NegativeBinomial { r_val: r, p_val: p }
+}
+
+@inline pub fn NegativeBinomial.r(d: NegativeBinomial) -> f64 { d.r_val }
+@inline pub fn NegativeBinomial.p(d: NegativeBinomial) -> f64 { d.p_val }
+
+pub fn NegativeBinomial.ln_pmf(d: NegativeBinomial, x: u64) -> f64 {
+    let k: f64 = x.to_f64()
+    ln_gamma(d.r_val + k) - ln_gamma(d.r_val) - ln_gamma(k + 1.0)
+        + (d.r_val * d.p_val.ln())
+        + (k * (-d.p_val).log1p())
+}
+
+@inline
+pub fn NegativeBinomial.pmf(d: NegativeBinomial, x: u64) -> f64 {
+    d.ln_pmf(x).exp()
+}
+
+@inline
+pub fn NegativeBinomial.cdf(d: NegativeBinomial, x: u64) -> f64 {
+    beta_reg(d.r_val, x.to_f64() + 1.0, d.p_val)
+}
+
+@inline
+pub fn NegativeBinomial.sf(d: NegativeBinomial, x: u64) -> f64 {
+    beta_reg(x.to_f64() + 1.0, d.r_val, 1.0 - d.p_val)
+}
+
+pub fn NegativeBinomial.try_inverse_cdf(d: NegativeBinomial, prob: f64) -> u64 fails { InverseCdfError } {
+    if prob.is_nan() || prob < 0.0 || prob > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    if prob <= d.cdf(0u64) {
+        return 0u64
+    }
+    if prob == 1.0 {
+        return std.u64.MAX
+    }
+    let lb: u64 = 0u64
+    let ub: u64 = 2u64
+    while d.cdf(ub) < prob {
+        if ub >= (std.u64.MAX >> 1u64) {
+            ub = std.u64.MAX
+            break
+        }
+        ub = ub * 2u64
+    }
+    while lb + 1u64 < ub {
+        let mid: u64 = lb + ((ub - lb) >> 1u64)
+        if d.cdf(mid) >= prob {
+            ub = mid
+        } else {
+            lb = mid
+        }
+    }
+    ub
+}
+
+@inline
+pub fn NegativeBinomial.inverse_cdf(d: NegativeBinomial, prob: f64) -> u64 {
+    d.try_inverse_cdf(prob) ?? 0u64
+}
+
+@inline pub fn NegativeBinomial.mean(d: NegativeBinomial) -> Option<f64> { .Some(d.r_val * (1.0 - d.p_val) / d.p_val) }
+@inline pub fn NegativeBinomial.variance(d: NegativeBinomial) -> Option<f64> { .Some(d.r_val * (1.0 - d.p_val) / (d.p_val * d.p_val)) }
+@inline pub fn NegativeBinomial.std_dev(d: NegativeBinomial) -> Option<f64> { .Some((d.r_val * (1.0 - d.p_val) / (d.p_val * d.p_val)).sqrt()) }
+@inline pub fn NegativeBinomial.skewness(d: NegativeBinomial) -> Option<f64> { .Some((2.0 - d.p_val) / (d.r_val * (1.0 - d.p_val)).sqrt()) }
+
+pub fn NegativeBinomial.mode(d: NegativeBinomial) -> Option<f64> {
+    if d.r_val > 1.0 {
+        .Some(((d.r_val - 1.0) * (1.0 - d.p_val) / d.p_val).floor())
+    } else {
+        .Some(0.0)
+    }
+}
+
+@inline pub fn NegativeBinomial.min(_: NegativeBinomial) -> u64 { 0u64 }
+@inline pub fn NegativeBinomial.max(_: NegativeBinomial) -> u64 { std.u64.MAX }
+
+// ---------------------------------------------------------------------------
+// 6. Hypergeometric
+// ---------------------------------------------------------------------------
+
+/// Errors returned when constructing a `Hypergeometric` distribution.
+@derive(Copy, std.Eq, std.Show)
+pub enum HypergeometricError {
+    /// `successes > population`.
+    TooManySuccesses,
+    /// `draws > population`.
+    TooManyDraws,
+}
+
+/// Hypergeometric distribution `Hypergeometric(population, successes, draws)`.
+@derive(Copy, std.Eq, std.Show)
+pub struct Hypergeometric {
+    priv pop: u64,
+    priv succ: u64,
+    priv dr: u64,
+}
+
+pub fn Hypergeometric.new(
+    population: u64,
+    successes: u64,
+    draws: u64,
+) -> Hypergeometric fails { HypergeometricError } {
+    if successes > population {
+        fail .TooManySuccesses
+    }
+    if draws > population {
+        fail .TooManyDraws
+    }
+    Hypergeometric { pop: population, succ: successes, dr: draws }
+}
+
+@inline pub fn Hypergeometric.population(d: Hypergeometric) -> u64 { d.pop }
+@inline pub fn Hypergeometric.successes(d: Hypergeometric) -> u64 { d.succ }
+@inline pub fn Hypergeometric.draws(d: Hypergeometric) -> u64 { d.dr }
+
+@inline
+pub fn Hypergeometric.min(d: Hypergeometric) -> u64 {
+    let s: u64 = d.dr + d.succ
+    if s > d.pop { s - d.pop } else { 0u64 }
+}
+
+@inline
+pub fn Hypergeometric.max(d: Hypergeometric) -> u64 {
+    if d.succ < d.dr { d.succ } else { d.dr }
+}
+
+pub fn Hypergeometric.pmf(d: Hypergeometric, x: u64) -> f64 {
+    if x > d.dr {
+        0.0
+    } else {
+        binomial(d.succ, x) * binomial(d.pop - d.succ, d.dr - x) / binomial(d.pop, d.dr)
+    }
+}
+
+pub fn Hypergeometric.ln_pmf(d: Hypergeometric, x: u64) -> f64 {
+    if x > d.dr {
+        std.f64.NEG_INFINITY
+    } else {
+        ln_binomial(d.succ, x) + ln_binomial(d.pop - d.succ, d.dr - x) - ln_binomial(d.pop, d.dr)
+    }
+}
+
+pub fn Hypergeometric.cdf(d: Hypergeometric, x: u64) -> f64 {
+    if x < d.min() {
+        return 0.0
+    }
+    if x >= d.max() {
+        return 1.0
+    }
+    let ln_denom: f64 = ln_binomial(d.pop, d.dr)
+    let acc: f64 = 0.0
+    let i: u64 = d.min()
+    while i <= x {
+        acc += (ln_binomial(d.succ, i) + ln_binomial(d.pop - d.succ, d.dr - i) - ln_denom).exp()
+        i += 1u64
+    }
+    acc
+}
+
+pub fn Hypergeometric.sf(d: Hypergeometric, x: u64) -> f64 {
+    if x < d.min() {
+        return 1.0
+    }
+    if x >= d.max() {
+        return 0.0
+    }
+    let ln_denom: f64 = ln_binomial(d.pop, d.dr)
+    let acc: f64 = 0.0
+    let hi: u64 = d.max()
+    let i: u64 = x + 1u64
+    while i <= hi {
+        acc += (ln_binomial(d.succ, i) + ln_binomial(d.pop - d.succ, d.dr - i) - ln_denom).exp()
+        i += 1u64
+    }
+    acc
+}
+
+pub fn Hypergeometric.try_inverse_cdf(d: Hypergeometric, prob: f64) -> u64 fails { InverseCdfError } {
+    if prob.is_nan() || prob < 0.0 || prob > 1.0 {
+        fail .ArgumentOutOfRange
+    }
+    let lo: u64 = d.min()
+    let hi: u64 = d.max()
+    if prob <= d.cdf(lo) {
+        return lo
+    }
+    if prob == 1.0 {
+        return hi
+    }
+    let lb: u64 = lo
+    let ub: u64 = hi
+    while lb + 1u64 < ub {
+        let mid: u64 = lb + ((ub - lb) >> 1u64)
+        if d.cdf(mid) >= prob {
+            ub = mid
+        } else {
+            lb = mid
+        }
+    }
+    ub
+}
+
+@inline
+pub fn Hypergeometric.inverse_cdf(d: Hypergeometric, prob: f64) -> u64 {
+    d.try_inverse_cdf(prob) ?? 0u64
+}
+
+pub fn Hypergeometric.mean(d: Hypergeometric) -> Option<f64> {
+    if d.pop == 0u64 {
+        .None
+    } else {
+        .Some(d.succ.to_f64() * d.dr.to_f64() / d.pop.to_f64())
+    }
+}
+
+pub fn Hypergeometric.variance(d: Hypergeometric) -> Option<f64> {
+    if d.pop <= 1u64 {
+        .None
+    } else {
+        let p_f: f64 = d.pop.to_f64()
+        let s_f: f64 = d.succ.to_f64()
+        let dr_f: f64 = d.dr.to_f64()
+        .Some(dr_f * s_f * (p_f - dr_f) * (p_f - s_f) / (p_f * p_f * (p_f - 1.0)))
+    }
+}
+
+pub fn Hypergeometric.std_dev(d: Hypergeometric) -> Option<f64> {
+    match d.variance() {
+        .Some(v) => .Some(v.sqrt()),
+        .None => .None,
+    }
+}
+
+pub fn Hypergeometric.skewness(d: Hypergeometric) -> Option<f64> {
+    if d.pop <= 2u64 {
+        .None
+    } else {
+        let p_f: f64 = d.pop.to_f64()
+        let s_f: f64 = d.succ.to_f64()
+        let dr_f: f64 = d.dr.to_f64()
+        .Some(
+            (p_f - 1.0).sqrt()
+                * (p_f - 2.0 * dr_f)
+                * (p_f - 2.0 * s_f)
+                / ((dr_f * s_f * (p_f - s_f) * (p_f - dr_f)).sqrt() * (p_f - 2.0)),
+        )
+    }
+}
+
+pub fn Hypergeometric.mode(d: Hypergeometric) -> Option<u64> {
+    .Some(((d.dr + 1u64) * (d.succ + 1u64)) / (d.pop + 2u64))
+}

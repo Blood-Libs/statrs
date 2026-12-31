@@ -1,0 +1,281 @@
+/// `@budget(max_heap_allocs: 0)` zero-allocation proofs and `std.Tape`
+/// property/fuzz tests verifying core mathematical invariants across
+/// special functions, continuous/discrete distributions, and statistics.
+namespace statrs
+
+// ---------------------------------------------------------------------------
+// 1. `@budget(max_heap_allocs: 0)` Zero-Allocation Proofs
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_special_functions() -> f64 {
+    let acc: f64 = 0.0
+    acc += erf(0.75) + erfc(1.25) + erf_inv(0.5) + erfc_inv(0.2)
+    acc += gamma(4.5) + ln_gamma(12.3) + digamma(3.7) + inv_digamma(0.5)
+    acc += gamma_lr(2.5, 3.0) + gamma_ur(2.5, 3.0) + gamma_li(2.5, 3.0) + gamma_ui(2.5, 3.0)
+    acc += inv_gamma_lr(3.5, 0.7)
+    acc += beta(2.5, 3.5) + ln_beta(2.5, 3.5) + beta_inc(2.5, 3.5, 0.4)
+    acc += beta_reg(2.5, 3.5, 0.4) + inv_beta_reg(2.5, 3.5, 0.6)
+    acc += factorial(12u64) + ln_factorial(500u64) + binomial(20u64, 7u64) + ln_binomial(50u64, 17u64)
+    acc += harmonic(20u64) + gen_harmonic(10u64, 2.0) + logistic(1.2) + logit(0.7)
+    acc
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_continuous_distributions() -> f64 {
+    let acc: f64 = 0.0
+
+    let n: Normal = Normal.new(1.5, 2.0) ?? Normal.standard()
+    acc += n.pdf(2.1) + n.ln_pdf(2.1) + n.cdf(2.1) + n.sf(2.1) + n.inverse_cdf(0.8)
+
+    let t: StudentsT = StudentsT.new(0.5, 1.2, 5.0) ?? StudentsT.new(0.0, 1.0, 3.0) ?? StudentsT.new(0.0, 1.0, 2.0) ?? (StudentsT.new(0.0, 1.0, 1.0) ?? return 0.0)
+    acc += t.pdf(1.1) + t.ln_pdf(1.1) + t.cdf(1.1) + t.sf(1.1) + t.inverse_cdf(0.75)
+
+    let c: ChiSquared = ChiSquared.new(7.0) ?? return 0.0
+    acc += c.pdf(5.0) + c.ln_pdf(5.0) + c.cdf(5.0) + c.sf(5.0) + c.inverse_cdf(0.9)
+
+    let g: Gamma = Gamma.new(3.5, 1.5) ?? return 0.0
+    acc += g.pdf(2.2) + g.ln_pdf(2.2) + g.cdf(2.2) + g.sf(2.2) + g.inverse_cdf(0.6)
+
+    let b: Beta = Beta.new(2.5, 4.0) ?? return 0.0
+    acc += b.pdf(0.4) + b.ln_pdf(0.4) + b.cdf(0.4) + b.sf(0.4) + b.inverse_cdf(0.65)
+
+    let e: Exp = Exp.new(1.8) ?? return 0.0
+    acc += e.pdf(0.9) + e.ln_pdf(0.9) + e.cdf(0.9) + e.sf(0.9) + e.inverse_cdf(0.7)
+
+    let w: Weibull = Weibull.new(2.5, 3.0) ?? return 0.0
+    acc += w.pdf(2.0) + w.ln_pdf(2.0) + w.cdf(2.0) + w.sf(2.0) + w.inverse_cdf(0.55)
+
+    let ln_d: LogNormal = LogNormal.new(0.2, 0.7) ?? return 0.0
+    acc += ln_d.pdf(1.5) + ln_d.ln_pdf(1.5) + ln_d.cdf(1.5) + ln_d.sf(1.5) + ln_d.inverse_cdf(0.6)
+
+    let u: Uniform = Uniform.new(-1.0, 4.0) ?? return 0.0
+    acc += u.pdf(1.5) + u.ln_pdf(1.5) + u.cdf(1.5) + u.sf(1.5) + u.inverse_cdf(0.4)
+
+    let ca: Cauchy = Cauchy.new(0.0, 1.5) ?? return 0.0
+    acc += ca.pdf(0.8) + ca.ln_pdf(0.8) + ca.cdf(0.8) + ca.sf(0.8) + ca.inverse_cdf(0.7)
+
+    let lp: Laplace = Laplace.new(1.0, 2.0) ?? return 0.0
+    acc += lp.pdf(2.0) + lp.ln_pdf(2.0) + lp.cdf(2.0) + lp.sf(2.0) + lp.inverse_cdf(0.3)
+
+    let fd: FisherSnedecor = FisherSnedecor.new(6.0, 12.0) ?? return 0.0
+    acc += fd.pdf(1.4) + fd.ln_pdf(1.4) + fd.cdf(1.4) + fd.sf(1.4) + fd.inverse_cdf(0.85)
+
+    acc
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_discrete_distributions() -> f64 {
+    let acc: f64 = 0.0
+
+    let po: Poisson = Poisson.new(4.5) ?? return 0.0
+    acc += po.pmf(4u64) + po.ln_pmf(4u64) + po.cdf(4u64) + po.sf(4u64) + po.inverse_cdf(0.6).to_f64()
+
+    let bi: Binomial = Binomial.new(0.35, 25u64) ?? return 0.0
+    acc += bi.pmf(8u64) + bi.ln_pmf(8u64) + bi.cdf(8u64) + bi.sf(8u64) + bi.inverse_cdf(0.7).to_f64()
+
+    let ge: Geometric = Geometric.new(0.25) ?? return 0.0
+    acc += ge.pmf(3u64) + ge.ln_pmf(3u64) + ge.cdf(3u64) + ge.sf(3u64) + ge.inverse_cdf(0.5).to_f64()
+
+    let be: Bernoulli = Bernoulli.new(0.6) ?? return 0.0
+    acc += be.pmf(1u64) + be.ln_pmf(1u64) + be.cdf(0u64) + be.sf(0u64) + be.inverse_cdf(0.5).to_f64()
+
+    let nb: NegativeBinomial = NegativeBinomial.new(5.0, 0.4) ?? return 0.0
+    acc += nb.pmf(6u64) + nb.ln_pmf(6u64) + nb.cdf(6u64) + nb.sf(6u64) + nb.inverse_cdf(0.6).to_f64()
+
+    let hg: Hypergeometric = Hypergeometric.new(40u64, 15u64, 10u64) ?? return 0.0
+    acc += hg.pmf(4u64) + hg.ln_pmf(4u64) + hg.cdf(4u64) + hg.sf(4u64) + hg.inverse_cdf(0.5).to_f64()
+
+    acc
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_statistics_and_order_stats() -> f64 {
+    let xs: [f64; 12] = [3.1, 1.4, 5.9, 2.6, 5.3, 5.8, 9.7, 9.3, 2.3, 8.4, 6.2, 6.4]
+    let ys: [f64; 12] = [2.7, 1.8, 2.8, 1.8, 2.8, 4.5, 9.0, 4.5, 2.3, 5.3, 6.0, 2.8]
+    let scratch: [f64; 12] = [0.0; 12]
+    let idx_s: [u64; 12] = [0u64; 12]
+    let rank_s: [f64; 12] = [0.0; 12]
+
+    let acc: f64 = 0.0
+    acc += min(xs) + max(xs) + abs_min(xs) + abs_max(xs)
+    acc += mean(xs) + variance(xs) + std_dev(xs) + population_variance(xs) + population_std_dev(xs)
+    acc += geometric_mean(xs) + harmonic_mean(xs) + quadratic_mean(xs)
+    acc += skewness(xs) + kurtosis(xs)
+    acc += covariance(xs, ys) + population_covariance(xs, ys) + pearson_correlation(xs, ys)
+    acc += l1_norm(xs) + l2_norm(xs) + linf_norm(xs)
+    acc += quantile_into(xs, mut scratch, 0.35) ?? 0.0
+    acc += median_into(xs, mut scratch) ?? 0.0
+    acc += interquartile_range_into(xs, mut scratch) ?? 0.0
+    let _ = ranks_into(xs, mut idx_s, mut rank_s, .Average) ?? ()
+    acc += rank_s[0u64] + rank_s[11u64]
+    acc
+}
+
+test "budget_zero_alloc_special_functions" {
+    assert proof_zero_alloc_special_functions().is_finite()
+}
+
+test "budget_zero_alloc_continuous_distributions" {
+    assert proof_zero_alloc_continuous_distributions().is_finite()
+}
+
+test "budget_zero_alloc_discrete_distributions" {
+    assert proof_zero_alloc_discrete_distributions().is_finite()
+}
+
+test "budget_zero_alloc_statistics_and_order_stats" {
+    assert proof_zero_alloc_statistics_and_order_stats().is_finite()
+}
+
+// ---------------------------------------------------------------------------
+// 2. `std.Tape` Property / Fuzz Tests
+// ---------------------------------------------------------------------------
+
+priv fn draw_unit_open(mut t: std.Tape) -> f64 {
+    // Draws a probability strictly in [0.005, 0.995]
+    (t.pick(991u64).to_f64() + 5.0) / 1000.0
+}
+
+priv fn draw_range(mut t: std.Tape, lo: f64, hi: f64) -> f64 {
+    let u: f64 = t.pick(10001u64).to_f64() / 10000.0
+    lo + u * (hi - lo)
+}
+
+test "prop_erf_odd_symmetry_and_inverse" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let x: f64 = draw_range(mut t, -4.5, 4.5)
+    assert abs_diff_eq(erf(-x), -erf(x), 1e-15)
+    assert abs_diff_eq(erf(x) + erfc(x), 1.0, 1e-15)
+
+    let y: f64 = draw_range(mut t, -0.999, 0.999)
+    let x_inv: f64 = erf_inv(y)
+    assert abs_diff_eq(erf(x_inv), y, 1e-13)
+}
+
+test "prop_continuous_cdf_sf_inverse_monotonicity_and_ln_pdf" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let x1: f64 = draw_range(mut t, -3.0, 3.0)
+    let x2: f64 = x1 + draw_range(mut t, 0.0, 3.0)
+    let p: f64 = draw_unit_open(mut t)
+
+    // Normal
+    let mu: f64 = draw_range(mut t, -5.0, 5.0)
+    let sd: f64 = draw_range(mut t, 0.25, 4.0)
+    let n: Normal = Normal.new(mu, sd)?
+    assert n.cdf(x1) <= n.cdf(x2) + 1e-15
+    assert abs_diff_eq(n.cdf(x1) + n.sf(x1), 1.0, 1e-14)
+    assert abs_diff_eq(n.cdf(n.inverse_cdf(p)), p, 1e-12)
+    assert relative_eq(n.ln_pdf(x1).exp(), n.pdf(x1), 1e-14, 1e-12)
+
+    // StudentsT
+    let df: f64 = draw_range(mut t, 1.5, 30.0)
+    let st: StudentsT = StudentsT.new(mu, sd, df)?
+    assert st.cdf(x1) <= st.cdf(x2) + 1e-15
+    assert abs_diff_eq(st.cdf(x1) + st.sf(x1), 1.0, 1e-13)
+    assert abs_diff_eq(st.cdf(st.inverse_cdf(p)), p, 1e-11)
+    assert relative_eq(st.ln_pdf(x1).exp(), st.pdf(x1), 1e-14, 1e-12)
+
+    // Positive-support distributions: Gamma, ChiSquared, Exp, Weibull, LogNormal
+    let px1: f64 = draw_range(mut t, 0.1, 6.0)
+    let px2: f64 = px1 + draw_range(mut t, 0.0, 5.0)
+    let shape: f64 = draw_range(mut t, 0.4, 8.0)
+    let rate: f64 = draw_range(mut t, 0.3, 4.0)
+
+    let g: Gamma = Gamma.new(shape, rate)?
+    assert g.cdf(px1) <= g.cdf(px2) + 1e-15
+    assert abs_diff_eq(g.cdf(px1) + g.sf(px1), 1.0, 1e-13)
+    assert abs_diff_eq(g.cdf(g.inverse_cdf(p)), p, 1e-11)
+    assert relative_eq(g.ln_pdf(px1).exp(), g.pdf(px1), 1e-14, 1e-11)
+
+    let w: Weibull = Weibull.new(shape, rate)?
+    assert w.cdf(px1) <= w.cdf(px2) + 1e-15
+    assert abs_diff_eq(w.cdf(px1) + w.sf(px1), 1.0, 1e-14)
+    assert abs_diff_eq(w.cdf(w.inverse_cdf(p)), p, 1e-12)
+
+    let ln_d: LogNormal = LogNormal.new(0.1, rate)?
+    assert ln_d.cdf(px1) <= ln_d.cdf(px2) + 1e-15
+    assert abs_diff_eq(ln_d.cdf(px1) + ln_d.sf(px1), 1.0, 1e-14)
+    assert abs_diff_eq(ln_d.cdf(ln_d.inverse_cdf(p)), p, 1e-12)
+
+    // Beta on (0, 1)
+    let bx1: f64 = draw_range(mut t, 0.05, 0.5)
+    let bx2: f64 = bx1 + draw_range(mut t, 0.0, 0.45)
+    let b: Beta = Beta.new(shape, rate)?
+    assert b.cdf(bx1) <= b.cdf(bx2) + 1e-15
+    assert abs_diff_eq(b.cdf(bx1) + b.sf(bx1), 1.0, 1e-13)
+    assert abs_diff_eq(b.cdf(b.inverse_cdf(p)), p, 1e-11)
+    assert relative_eq(b.ln_pdf(bx1).exp(), b.pdf(bx1), 1e-14, 1e-11)
+}
+
+test "prop_discrete_cdf_sf_and_inverse_cdf" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let p: f64 = draw_unit_open(mut t)
+    let k1: u64 = t.pick(12u64)
+    let k2: u64 = k1 + t.pick(8u64)
+
+    let lam: f64 = draw_range(mut t, 0.5, 15.0)
+    let po: Poisson = Poisson.new(lam)?
+    assert po.cdf(k1) <= po.cdf(k2) + 1e-15
+    assert abs_diff_eq(po.cdf(k1) + po.sf(k1), 1.0, 1e-13)
+    assert relative_eq(po.ln_pmf(k1).exp(), po.pmf(k1), 1e-14, 1e-12)
+    let kp: u64 = po.inverse_cdf(p)
+    assert po.cdf(kp) + 1e-12 >= p
+
+    let bp: f64 = draw_range(mut t, 0.1, 0.9)
+    let bn: u64 = 5u64 + t.pick(25u64)
+    let bi: Binomial = Binomial.new(bp, bn)?
+    assert bi.cdf(k1) <= bi.cdf(k2) + 1e-15
+    assert abs_diff_eq(bi.cdf(k1) + bi.sf(k1), 1.0, 1e-13)
+    let kb: u64 = bi.inverse_cdf(p)
+    assert bi.cdf(kb) + 1e-12 >= p
+
+    let ge: Geometric = Geometric.new(bp)?
+    let g1: u64 = 1u64 + k1
+    let g2: u64 = 1u64 + k2
+    assert ge.cdf(g1) <= ge.cdf(g2) + 1e-15
+    assert abs_diff_eq(ge.cdf(g1) + ge.sf(g1), 1.0, 1e-14)
+    assert relative_eq(ge.ln_pmf(g1).exp(), ge.pmf(g1), 1e-14, 1e-12)
+}
+
+test "prop_statistics_variance_correlation_and_order_invariance" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let n: u64 = 4u64 + t.pick(29u64)
+    let xs: Vec<f64> = Vec.with_capacity<f64>(n)
+    let ys: Vec<f64> = Vec.with_capacity<f64>(n)
+    let rev_xs: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    for i in 0u64..n {
+        let x: f64 = draw_range(mut t, -50.0, 50.0)
+        let y: f64 = draw_range(mut t, -50.0, 50.0)
+        xs.push(x)
+        ys.push(y)
+    }
+    let rv: [f64] = rev_xs.slice_mut(0u64, n)
+    let xv: [f64] = xs.view_of()
+    for i in 0u64..n {
+        rv[i] = xv[n - 1u64 - i]
+    }
+    let yv: [f64] = ys.view_of()
+
+    // Variance non-negativity & population <= sample variance
+    let v_samp: f64 = variance(xv)
+    let v_pop: f64 = population_variance(xv)
+    assert v_samp >= 0.0
+    assert v_pop >= 0.0
+    assert v_pop <= v_samp + 1e-12
+
+    // Pearson correlation strictly in [-1, 1] whenever finite
+    let r: f64 = pearson_correlation(xv, yv)
+    if !r.is_nan() {
+        assert r >= -1.0 && r <= 1.0
+    }
+
+    // Order statistic & quantile permutation invariance (original vs reversed)
+    let d1: Data = Data.from_slice(xv)
+    let d2: Data = Data.from_slice(rev_xs.view_of())
+    assert abs_diff_eq(d1.median(), d2.median(), 1e-14)
+    let tau: f64 = draw_unit_open(mut t)
+    assert abs_diff_eq(d1.quantile(tau), d2.quantile(tau), 1e-14)
+    assert d1.lower_quartile() <= d1.median() + 1e-14
+    assert d1.median() <= d1.upper_quartile() + 1e-14
+}
