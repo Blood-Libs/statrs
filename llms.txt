@@ -1,0 +1,29 @@
+# statrs (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep statistical computing library: 18 continuous & discrete distributions, special functions (erf, gamma, incomplete gamma/beta, digamma), Hyndman-Fan introselect quantiles, @budget(max_heap_allocs: 0) & statrs 0.19.1 parity
+
+- Version: v0.1.0
+- Package name: statrs
+- Install: `blood pkg add github:Blood-Libs/statrs@v0.1.0`
+- License: MIT
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Math, DSP & Stats
+- Repository: https://github.com/Blood-Libs/statrs
+- Docs: https://blood-libs.github.io/statrs/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 1.228 ms vs Rust 1.235 ms (1.01x Rust/Blood)
+- WASM32: Blood 1.353 ms vs Rust 1.821 ms
+- Native ELF: Blood 228.7 KiB vs Rust 391.9 KiB (-42%)
+- Peak RSS: Blood 1920 KiB vs Rust 2860 KiB (-33%)
+
+## Modules (8 source files, 5998 LOC, 90 pub fn)
+- `consts.blood` (168 LOC, 6 pub fn, 19 pub types)
+- `dist_continuous.blood` (1358 LOC, 4 pub fn, 23 pub types)
+- `dist_discrete.blood` (698 LOC, 0 pub fn, 11 pub types)
+- `function_beta.blood` (295 LOC, 12 pub fn, 1 pub types)
+- `function_erf.blood` (296 LOC, 4 pub fn, 0 pub types)
+- `function_factorial.blood` (479 LOC, 12 pub fn, 1 pub types)
+- `function_gamma.blood` (488 LOC, 17 pub fn, 1 pub types)
+- `statistics.blood` (1114 LOC, 35 pub fn, 4 pub types)
