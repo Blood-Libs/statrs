@@ -27,3 +27,6 @@
 - `function_factorial.blood` (479 LOC, 12 pub fn, 1 pub types)
 - `function_gamma.blood` (488 LOC, 17 pub fn, 1 pub types)
 - `statistics.blood` (1114 LOC, 35 pub fn, 4 pub types)
+
+## Funding & Maintenance
+Blood-Libs is maintained and sponsored by Nerd Ofertas (https://nerdofertas.com/sobre, https://nerdofertas.com/).
